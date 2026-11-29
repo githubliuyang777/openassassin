@@ -15,12 +15,12 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
-          go-version: '1.22'
+          go-version: '1.26'
 
       - name: Build (linux/amd64)
         working-directory: host-agent
@@ -37,7 +37,7 @@ jobs:
             -o dist/host-agent-linux-arm64 .
 
       - name: Create Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: "Host Agent ${{ github.ref_name }}"
           body: |

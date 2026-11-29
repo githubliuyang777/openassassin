@@ -274,7 +274,7 @@ Dependabot PR 由 `dependabot[bot]` 创建，会自动触发 CI Gate；其只读
 - `.env.example`、`docker-compose*.yml`、`backend/app/config.py`、本 README 中的 `SANDBOX_IMAGE_SHELL/PYTHON` 默认值不在 Dependabot 覆盖范围，修改时需一起更新。
 - `amazon/aws-cli:2.x` 是浮动 major tag，保持浮动，不单独做版本 PR。
 - `backend/Dockerfile` 中 `apk add docker-cli` 等 Alpine 包没有独立版本，随基础镜像更新，不单独检查。
-- Node/Python 基础镜像 major 更新时，同步 `.github/workflows/ci.yml` 的 `node-version`/`python-version`；Go 工具链版本（`go.mod` 的 `go 1.22` 和 release workflows）不由 Dependabot 管理，需人工评估。
+- Node/Python 基础镜像 major 更新时，同步 `.github/workflows/ci.yml` 的 `node-version`/`python-version`；Go 工具链版本（`go.mod` 的 `go 1.26` 和 release workflows）不由 Dependabot 管理，需人工评估。
 
 查看或手动触发：GitHub `Insights → Dependency graph → Dependabot`，点击 “Check for updates”。Docker 更新会保留镜像 tag 的相同前后缀，例如 nginx 仍为 `*-alpine-otel`。
 
