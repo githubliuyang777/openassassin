@@ -139,10 +139,10 @@ fi
 check "Frontend :8080" 200 GET "$FRONTEND"
 
 # 9. Unauthenticated access
-check "GET /api/v1/scripts — unauthenticated" 403 GET "$BASE/api/v1/scripts"
-check "GET /api/v1/system/version — unauthenticated" 403 GET "$BASE/api/v1/system/version"
-check "GET /api/v1/vulnerabilities/components — unauthenticated" 403 GET "$BASE/api/v1/vulnerabilities/components"
-check "GET /api/v1/baota/panels — unauthenticated" 403 GET "$BASE/api/v1/baota/panels"
+check "GET /api/v1/scripts — unauthenticated" 401 GET "$BASE/api/v1/scripts"
+check "GET /api/v1/system/version — unauthenticated" 401 GET "$BASE/api/v1/system/version"
+check "GET /api/v1/vulnerabilities/components — unauthenticated" 401 GET "$BASE/api/v1/vulnerabilities/components"
+check "GET /api/v1/baota/panels — unauthenticated" 401 GET "$BASE/api/v1/baota/panels"
 check "GET /docs — disabled" 404 GET "$BASE/docs"
 check "GET /openapi.json — disabled" 404 GET "$BASE/openapi.json"
 
