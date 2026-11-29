@@ -22,10 +22,10 @@ class TestVersionEndpoint:
         assert resp.json()["version"] == settings.app_version
         assert "no-store" in resp.headers["cache-control"]
         assert resp.headers["pragma"] == "no-cache"
-        assert resp.headers["vary"] == "Authorization"
+        assert resp.headers["vary"] == "Authorization, Origin"
 
     def test_no_token_is_denied(self, client):
-        assert client.get(VERSION_URL).status_code == 403
+        assert client.get(VERSION_URL).status_code == 401
 
     def test_invalid_token_is_denied(self, client):
         resp = client.get(VERSION_URL, headers={"Authorization": "Bearer invalid"})

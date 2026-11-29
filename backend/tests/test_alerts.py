@@ -31,7 +31,7 @@ def _make_host(db, **overrides):
 
 class TestAlertsUnauthenticated:
     def test_unauthorized(self, client):
-        assert client.get("/api/v1/alerts/summary").status_code == 403
+        assert client.get("/api/v1/alerts/summary").status_code == 401
 
 
 class TestAlertsEmpty:

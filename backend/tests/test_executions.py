@@ -3,10 +3,10 @@ import pytest
 
 class TestExecutionsUnauthenticated:
     def test_list_unauthenticated(self, client):
-        assert client.get("/api/v1/executions").status_code == 403
+        assert client.get("/api/v1/executions").status_code == 401
 
     def test_get_unauthenticated(self, client):
-        assert client.get("/api/v1/executions/1").status_code == 403
+        assert client.get("/api/v1/executions/1").status_code == 401
 
 
 class TestExecutions:

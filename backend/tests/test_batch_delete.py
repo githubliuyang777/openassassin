@@ -86,7 +86,7 @@ class TestBatchDeleteAuthAndValidation:
     @pytest.mark.parametrize("path", BATCH_PATHS)
     def test_requires_auth(self, client, path):
         resp = client.post(path, json={"ids": [1]})
-        assert resp.status_code == 403
+        assert resp.status_code == 401
 
     @pytest.mark.parametrize("ids", [[], list(range(1, 502)), [0], [-1]])
     def test_rejects_invalid_ids(self, client, auth_headers, ids):

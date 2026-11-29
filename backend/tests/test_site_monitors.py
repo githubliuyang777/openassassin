@@ -3,10 +3,10 @@ MONITOR_PAYLOAD = {"name": "测试站点", "target": "https://httpbin.org/get", 
 
 class TestSiteMonitorsUnauthenticated:
     def test_list_unauthenticated(self, client):
-        assert client.get("/api/v1/site-monitors").status_code == 403
+        assert client.get("/api/v1/site-monitors").status_code == 401
 
     def test_create_unauthenticated(self, client):
-        assert client.post("/api/v1/site-monitors", json=MONITOR_PAYLOAD).status_code == 403
+        assert client.post("/api/v1/site-monitors", json=MONITOR_PAYLOAD).status_code == 401
 
 
 class TestSiteMonitorsCRUD:

@@ -380,8 +380,8 @@ class TestDockerSiteAPI:
     def test_list_sites_unauthenticated(self, client, db_session):
         panel = _panel(db_session)
         resp = client.get(f"/api/v1/baota/panels/{panel.id}/docker-sites")
-        # 共享的 HTTPBearer 在缺少凭据时返回 403
-        assert resp.status_code == 403
+        # HTTPBearer 在缺少凭据时返回 401
+        assert resp.status_code == 401
         resp = client.get(
             f"/api/v1/baota/panels/{panel.id}/docker-sites",
             headers={"Authorization": "Bearer invalid-token"},

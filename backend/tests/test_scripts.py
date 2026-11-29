@@ -19,19 +19,19 @@ SCRIPT_PAYLOAD2 = {
 
 class TestScriptsUnauthenticated:
     def test_list_unauthenticated(self, client):
-        assert client.get("/api/v1/scripts").status_code == 403
+        assert client.get("/api/v1/scripts").status_code == 401
 
     def test_create_unauthenticated(self, client):
-        assert client.post("/api/v1/scripts", json=SCRIPT_PAYLOAD).status_code == 403
+        assert client.post("/api/v1/scripts", json=SCRIPT_PAYLOAD).status_code == 401
 
     def test_get_unauthenticated(self, client):
-        assert client.get("/api/v1/scripts/1").status_code == 403
+        assert client.get("/api/v1/scripts/1").status_code == 401
 
     def test_update_unauthenticated(self, client):
-        assert client.put("/api/v1/scripts/1", json={}).status_code == 403
+        assert client.put("/api/v1/scripts/1", json={}).status_code == 401
 
     def test_delete_unauthenticated(self, client):
-        assert client.delete("/api/v1/scripts/1").status_code == 403
+        assert client.delete("/api/v1/scripts/1").status_code == 401
 
 
 class TestScriptsCRUD:
