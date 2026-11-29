@@ -112,11 +112,12 @@ function syncScroll() {
   }
 }
 
+// 列宽合计需小于左侧 380px 面板（含选择列），否则操作列会被裁切
 const columns = [
   { type: 'selection' as const },
-  { title: '标题', key: 'title', ellipsis: { tooltip: true }, width: 200 },
+  { title: '标题', key: 'title', ellipsis: { tooltip: true }, width: 120 },
   {
-    title: '更新时间', key: 'updated_at', width: 130,
+    title: '更新时间', key: 'updated_at', width: 100,
     render: (r: Notepad) => {
       if (!r.updated_at) return '-'
       return new Date(r.updated_at).toLocaleString('zh-CN', {
@@ -125,8 +126,8 @@ const columns = [
     },
   },
   {
-    title: '', key: 'actions', width: 90,
-    render: (row: Notepad) => h(NSpace, { size: 'small' }, () => [
+    title: '', key: 'actions', width: 110,
+    render: (row: Notepad) => h(NSpace, { size: 'small', wrap: false }, () => [
       h(NButton, { size: 'tiny', quaternary: true, onClick: () => openEdit(row) }, () => '编辑'),
       h(NButton, { size: 'tiny', quaternary: true, type: 'error', onClick: () => handleDelete(row) }, () => '删除'),
     ]),
