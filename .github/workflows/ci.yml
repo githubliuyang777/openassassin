@@ -54,10 +54,30 @@ jobs:
         working-directory: frontend
         run: npm run test
 
+  host-agent-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+          cache: false  # host-agent has no go.sum yet; avoid cache lookup warnings
+
+      - name: Build host agent
+        working-directory: host-agent
+        run: |
+          go mod tidy
+          go build ./...
+
   build-and-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [backend-tests, frontend-tests]
+    needs: [backend-tests, frontend-tests, host-agent-build]
 
     steps:
       - name: Checkout
