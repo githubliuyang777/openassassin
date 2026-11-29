@@ -235,19 +235,48 @@ cd backend && pytest tests/ -v
 # 前端测试
 cd frontend && npm run test
 
+# Host Agent 构建
+cd host-agent && go mod tidy && go build ./...
+
 # 冒烟测试 (Docker Compose 启动后)
 bash tests/smoke.sh
 ```
 
 ## CI 门禁
 
-每次 PR 自动触发三层门禁，全部通过方可合入：
+每次 PR 自动触发门禁，全部通过方可合入：
 
 ```
-PR → backend-tests  ──┐
-    frontend-tests ──┤
-                      ├── build-and-smoke → Merge
+PR → backend-tests   ──┐
+    frontend-tests   ──┤
+    host-agent-build ──┤
+                       ├── build-and-smoke → Merge
 ```
+
+## 依赖更新
+
+仓库通过 GitHub Dependabot 每天 03:00（Asia/Shanghai）检查版本更新并自动创建 PR，不自动合并。版本更新默认有 3 天 cooldown，安全更新不受此限制。
+
+覆盖范围：
+
+- npm：`/frontend`
+- pip：`/backend`
+- Go modules：`/host-agent`
+- Docker：`/backend`（Python 基础镜像）
+- Docker：`/frontend`（Node 构建镜像、nginx `-alpine-otel` 运行镜像）
+- Docker：`/k8s`（仅 `jaegertracing/jaeger`，不处理自发布应用镜像）
+- GitHub Actions：`.github/workflows/*.yml`
+
+Dependabot PR 由 `dependabot[bot]` 创建，会自动触发 CI Gate；其只读 token/受限 secrets 不影响当前不依赖 secrets 的测试与冒烟作业。
+
+需要人工同步的项目：
+
+- `.env.example`、`docker-compose*.yml`、`backend/app/config.py`、本 README 中的 `SANDBOX_IMAGE_SHELL/PYTHON` 默认值不在 Dependabot 覆盖范围，修改时需一起更新。
+- `amazon/aws-cli:2.x` 是浮动 major tag，保持浮动，不单独做版本 PR。
+- `backend/Dockerfile` 中 `apk add docker-cli` 等 Alpine 包没有独立版本，随基础镜像更新，不单独检查。
+- Node/Python 基础镜像 major 更新时，同步 `.github/workflows/ci.yml` 的 `node-version`/`python-version`；Go 工具链版本（`go.mod` 的 `go 1.22` 和 release workflows）不由 Dependabot 管理，需人工评估。
+
+查看或手动触发：GitHub `Insights → Dependency graph → Dependabot`，点击 “Check for updates”。Docker 更新会保留镜像 tag 的相同前后缀，例如 nginx 仍为 `*-alpine-otel`。
 
 ## API 概览
 
