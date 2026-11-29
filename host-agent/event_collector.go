@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/api/types/events"
 	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/client"
@@ -113,7 +112,7 @@ func (ec *EventCollector) listenDockerEvents(ctx context.Context) {
 			filters.Arg("event", "kill"),
 		)
 
-		msgCh, errCh := cli.Events(ctx, types.EventsOptions{Filters: f})
+		msgCh, errCh := cli.Events(ctx, events.ListOptions{Filters: f})
 
 		log.Println("Docker event listener started")
 		ec.handleDockerEventStream(ctx, msgCh, errCh, cli)
