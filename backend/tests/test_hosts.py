@@ -1,11 +1,11 @@
 class TestHostsUnauthenticated:
     def test_list_unauthenticated(self, client):
         resp = client.get("/api/v1/hosts")
-        assert resp.status_code == 403
+        assert resp.status_code == 401
 
     def test_create_unauthenticated(self, client):
         resp = client.post("/api/v1/hosts", json={"name": "test", "hostname": "1.2.3.4", "username": "root"})
-        assert resp.status_code == 403
+        assert resp.status_code == 401
 
 
 class TestHostsCRUD:

@@ -42,7 +42,7 @@ class TestAuthMe:
 
     def test_me_no_token(self, client):
         resp = client.get("/api/v1/auth/me")
-        assert resp.status_code == 403
+        assert resp.status_code == 401
 
     def test_me_invalid_token(self, client):
         resp = client.get("/api/v1/auth/me", headers={"Authorization": "Bearer invalid"})
@@ -91,7 +91,7 @@ class TestChangePassword:
         resp = client.put("/api/v1/auth/password", json={
             "old_password": "admin", "new_password": "x",
         })
-        assert resp.status_code == 403
+        assert resp.status_code == 401
 
     def test_change_password_short_new(self, client, auth_headers, admin_user):
         resp = client.put("/api/v1/auth/password", json={

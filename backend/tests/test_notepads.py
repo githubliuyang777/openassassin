@@ -5,10 +5,10 @@ NOTEPAD_PAYLOAD = {"title": "测试记事本", "content": "第一行\n第二行\
 
 class TestNotepadsUnauthenticated:
     def test_list_unauthenticated(self, client):
-        assert client.get("/api/v1/notepads").status_code == 403
+        assert client.get("/api/v1/notepads").status_code == 401
 
     def test_create_unauthenticated(self, client):
-        assert client.post("/api/v1/notepads", json=NOTEPAD_PAYLOAD).status_code == 403
+        assert client.post("/api/v1/notepads", json=NOTEPAD_PAYLOAD).status_code == 401
 
 
 class TestNotepadsCRUD:

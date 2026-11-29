@@ -4,7 +4,7 @@ from unittest.mock import patch
 class TestNetworkUnauthenticated:
     def test_unauthenticated(self, client):
         resp = client.post("/api/v1/network/test", json={"host": "127.0.0.1", "port": 80})
-        assert resp.status_code == 403
+        assert resp.status_code == 401
 
 
 class TestNetworkConnectivity:

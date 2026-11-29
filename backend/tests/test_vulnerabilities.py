@@ -38,7 +38,7 @@ def no_findings(monkeypatch):
 
 class TestCatalog:
     def test_unauthenticated(self, client):
-        assert client.get("/api/v1/vulnerabilities/catalog").status_code == 403
+        assert client.get("/api/v1/vulnerabilities/catalog").status_code == 401
 
     def test_catalog(self, client, auth_headers):
         resp = client.get("/api/v1/vulnerabilities/catalog", headers=auth_headers)

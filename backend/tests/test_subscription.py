@@ -1,7 +1,7 @@
 class TestSubscriptionUnauthenticated:
     def test_list_unauthenticated(self, client):
         resp = client.get("/api/v1/subscriptions")
-        assert resp.status_code == 403
+        assert resp.status_code == 401
 
 
 class TestSubscriptionCRUD:

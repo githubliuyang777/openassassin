@@ -10,10 +10,10 @@ CRED_PAYLOAD = {
 
 class TestCredentialsUnauthenticated:
     def test_list_unauthenticated(self, client):
-        assert client.get("/api/v1/credentials").status_code == 403
+        assert client.get("/api/v1/credentials").status_code == 401
 
     def test_create_unauthenticated(self, client):
-        assert client.post("/api/v1/credentials", json=CRED_PAYLOAD).status_code == 403
+        assert client.post("/api/v1/credentials", json=CRED_PAYLOAD).status_code == 401
 
 
 class TestCredentialsCRUD:

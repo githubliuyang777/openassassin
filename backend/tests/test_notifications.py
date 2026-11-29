@@ -5,7 +5,7 @@ from app.services.email_service import EmailDeliveryResult, EmailError
 
 class TestSmtpStatus:
     def test_requires_auth(self, client):
-        assert client.get("/api/v1/notifications/smtp-status").status_code == 403
+        assert client.get("/api/v1/notifications/smtp-status").status_code == 401
 
     def test_reports_primary_and_fallback_without_secrets(
         self, client, auth_headers, monkeypatch,
@@ -75,7 +75,7 @@ class TestTestEmail:
     def test_requires_auth(self, client):
         assert client.post(
             "/api/v1/notifications/test-email", json={"email": "a@example.com"},
-        ).status_code == 403
+        ).status_code == 401
 
     def test_rejects_unknown_provider(self, client, auth_headers):
         resp = client.post(
