@@ -74,7 +74,7 @@ kubectl apply -k k8s
 | 忘记密码 | 邮箱验证码找回密码（需配置 SMTP） |
 | 双因素认证 | TOTP (Google Authenticator) 二次验证，Email OTP 绑定过渡，8 个一次性备用码 |
 
-> 域名证书的自动续签按域名单独开启：编辑域名 → 选择「宝塔面板」→ 选择面板/站点。宝塔面板需在后台开启 API 接口并把本平台服务器 IP 加入白名单。普通网站优先复用宝塔 ACME 订单（按域名自动匹配最新有效订单，也可手工填写订单 ID），没有订单时才新申请；新申请需要站点 ID/根目录，可在域名编辑的“高级”字段手工填写。Docker/反向代理项目选择「Docker/反向代理项目（重新申请）」后，平台自动读取宝塔 Docker 站点列表并按域名展示，选择站点即自动填充 Docker 站点 ID 和站点名（接口不可用时仍可手工填写站点 ID），再调用宝塔 Docker 模块的重新申请接口，不再依赖站点列表或 ACME 订单。证书进入到期告警阈值后触发，使用 HTTP-01 验证；无法读取证书到期时间时仍会按 72 小时冷却尝试。同一宝塔站点只建议为一个域名开启自动续签。后端通过 Provider 注册表扩展其它证书维护平台，新增平台不需要修改域名表结构。
+> 域名证书的自动续签按域名单独开启：编辑域名 → 选择「宝塔面板」→ 选择面板/站点。宝塔面板需在后台开启 API 接口并把本平台服务器 IP 加入白名单。普通网站优先复用宝塔 ACME 订单（按域名自动匹配最新有效订单，也可手工填写订单 ID），没有订单时才新申请；新申请需要站点 ID/根目录，可在域名编辑的“高级”字段手工填写。Docker/反向代理项目选择「Docker/反向代理项目（重新申请）」后，平台自动读取宝塔 Docker 站点列表并按域名展示，选择站点即自动填充 Docker 站点 ID 和站点名（接口不可用时仍可手工填写站点 ID），再调用宝塔 Docker 模块的重新申请接口，不再依赖站点列表或 ACME 订单。面板管理中的「测试」会弹出分步骤诊断日志（证书订单/站点、耗时、脱敏错误），可一键复制，失败时无需进入容器查日志。证书进入到期告警阈值后触发，使用 HTTP-01 验证；无法读取证书到期时间时仍会按 72 小时冷却尝试。同一宝塔站点只建议为一个域名开启自动续签。后端通过 Provider 注册表扩展其它证书维护平台，新增平台不需要修改域名表结构。
 
 ### 链路追踪
 
@@ -120,7 +120,7 @@ openassassin/
 │   │   ├── api/                    # REST 路由
 │   │   ├── services/               # 业务逻辑 + 沙箱 + 加密 + 邮件
 │   │   └── middleware/             # JWT Bearer 鉴权
-│   ├── tests/                      # pytest 测试 (270 用例)
+│   ├── tests/                      # pytest 测试 (369 用例)
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
@@ -129,7 +129,7 @@ openassassin/
 │   │   ├── api/                    # Axios client + 模块 API
 │   │   ├── views/                  # 页面组件 (19 个)
 │   │   ├── layouts/                # MainLayout (侧边栏 + 顶栏)
-│   │   └── __tests__/              # vitest 测试 (17 用例)
+│   │   └── __tests__/              # vitest 测试 (42 用例)
 │   └── package.json
 ├── tests/
 │   └── smoke.sh                    # curl 冒烟测试
@@ -367,7 +367,7 @@ Dependabot PR 由 `dependabot[bot]` 创建，会自动触发 CI Gate；其只读
 | GET | `/api/v1/cert-providers` | 已实现的证书维护平台列表 | 是 |
 | GET/POST | `/api/v1/baota/panels` | 宝塔面板列表 / 新增 | 是 / 管理员 |
 | PUT/DELETE | `/api/v1/baota/panels/{id}` | 更新 / 删除宝塔面板 | 管理员 |
-| POST | `/api/v1/baota/panels/{id}/test` | 验证 API 密钥并读取站点列表 | 管理员 |
+| POST | `/api/v1/baota/panels/{id}/test` | 验证 API 并返回订单/站点分步骤诊断日志 | 管理员 |
 | GET | `/api/v1/baota/panels/{id}/docker-sites` | 读取面板的 Docker 站点列表（含域名） | 管理员 |
 
 ### 订阅

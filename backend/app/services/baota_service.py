@@ -23,7 +23,9 @@ class BaotaPanelInUseError(ValueError):
 logger = logging.getLogger(__name__)
 
 BAOTA_TIMEOUT = 90
+BAOTA_TEST_TIMEOUT = 30  # 测试连接是交互操作，超时短于续签等后台任务
 SITE_LIMIT = 10000
+TEST_LOG_LIMIT = 500
 _PEM_RE = re.compile(r"-----BEGIN.*?-----END[^-]*-----", re.S)
 _SECRET_FIELD_RE = re.compile(
     r'(?i)("?(?:private[_-]?key|cert(?:ificate)?)"?\s*[:=]\s*)("[^"]*"|[^\s,}]+)'
@@ -40,10 +42,10 @@ def _sign(api_key: str, request_time: int) -> str:
     ).hexdigest()
 
 
-def _sanitize(value) -> str:
+def _sanitize(value, limit: int = 200) -> str:
     text = _PEM_RE.sub("[redacted]", str(value or ""))
     text = _SECRET_FIELD_RE.sub(r"\1[redacted]", text)
-    return text.strip()[:200]
+    return text.strip()[:limit]
 
 
 def _validate_url(value: str) -> str:
@@ -88,7 +90,7 @@ def _post(ctx: dict, path: str, data: dict, raw: bool = False):
         resp = httpx.post(
             f"{ctx['url']}{path}",
             data=payload,
-            timeout=BAOTA_TIMEOUT,
+            timeout=ctx.get("timeout", BAOTA_TIMEOUT),
             verify=ctx["verify_tls"],
             follow_redirects=False,
         )
@@ -151,19 +153,30 @@ def _normalize_sites(payload: dict) -> list[dict]:
 
 
 def list_sites(ctx: dict) -> list[dict]:
+    attempts = []
     try:
         data = _post(ctx, "/site", {"action": "GetSiteList", "limit": SITE_LIMIT, "p": 1})
         sites = _normalize_sites(data)
         if sites:
             return sites
-    except BaotaError:
-        pass
+        attempts.append("/site: 返回 0 个站点")
+    except BaotaError as exc:
+        attempts.append(f"/site: {_sanitize(str(exc))}")
 
-    data = _post(ctx, "/data", {"action": "getData", "table": "sites", "limit": SITE_LIMIT, "p": 1})
-    sites = _normalize_sites(data)
-    if not sites:
-        raise BaotaError("无法读取宝塔站点列表（请检查 API 密钥、IP 白名单、面板版本或面板是否已有站点）")
-    return sites
+    try:
+        data = _post(ctx, "/data", {"action": "getData", "table": "sites", "limit": SITE_LIMIT, "p": 1})
+        sites = _normalize_sites(data)
+        if sites:
+            return sites
+        attempts.append("/data: 返回 0 个站点")
+    except BaotaError as exc:
+        attempts.append(f"/data: {_sanitize(str(exc))}")
+
+    detail = "；".join(attempts)
+    raise BaotaError(_sanitize(
+        f"无法读取宝塔站点列表（{detail}）；请检查 API 密钥、IP 白名单、面板版本或面板是否已有站点",
+        TEST_LOG_LIMIT,
+    ))
 
 
 def _resolve_site(sites: list[dict], site_name: str, domain_name: str) -> dict:
@@ -469,23 +482,56 @@ def delete_panels(db: Session, ids: list[int]) -> tuple[int, list[int]]:
 
 def test_panel(db: Session, panel_id: int) -> dict:
     panel = get_panel(db, panel_id)
-    ctx = _panel_ctx(panel)
+    ctx = {**_panel_ctx(panel), "timeout": BAOTA_TEST_TIMEOUT}
+    logs = [{
+        "step": "context",
+        "ok": True,
+        "message": _sanitize(
+            f"面板: {panel.name}；地址: {ctx['url']}；TLS 校验: {'开启' if ctx['verify_tls'] else '关闭'}",
+            TEST_LOG_LIMIT,
+        ),
+        "duration_ms": 0,
+    }]
 
-    orders = []
-    try:
-        orders = get_orders(ctx)
-    except BaotaError:
-        pass
-    sites = []
-    try:
-        sites = list_sites(ctx)
-    except BaotaError:
-        pass
-    if not orders and not sites:
-        raise BaotaError("无法读取宝塔证书订单或站点列表（请检查 API 密钥、IP 白名单、面板版本）")
+    def run(step: str, fn, noun: str) -> list[dict]:
+        started = time.monotonic()
+        try:
+            items = fn()
+        except BaotaError as exc:
+            duration = int((time.monotonic() - started) * 1000)
+            message = _sanitize(str(exc), TEST_LOG_LIMIT)
+            logs.append({"step": step, "ok": False, "message": message, "duration_ms": duration})
+            logger.warning(
+                "baota test panel=%s step=%s ok=false duration_ms=%s message=%s",
+                panel.id, step, duration, message,
+            )
+            return []
+        duration = int((time.monotonic() - started) * 1000)
+        message = f"读取到 {len(items)} 个{noun}"
+        logs.append({"step": step, "ok": True, "message": message, "duration_ms": duration})
+        logger.info(
+            "baota test panel=%s step=%s ok=true duration_ms=%s message=%s",
+            panel.id, step, duration, message,
+        )
+        return items
+
+    orders = run("orders", lambda: get_orders(ctx), "证书订单")
+    sites = run("sites", lambda: list_sites(ctx), "站点")
+
+    ok = bool(orders or sites)
+    steps_ok = all(log["ok"] for log in logs if log["step"] != "context")
+    if ok:
+        message = f"连接成功：{len(orders)} 个证书订单 / {len(sites)} 个站点"
+    elif steps_ok:
+        message = "连接成功，但面板没有证书订单或站点"
+    else:
+        message = "无法读取宝塔证书订单或站点列表，请查看日志"
     return {
+        "ok": ok,
+        "message": message,
         "orders": orders,
         "sites": [{"id": site["id"], "name": site["name"]} for site in sites],
+        "logs": logs,
     }
 
 

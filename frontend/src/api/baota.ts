@@ -47,11 +47,19 @@ export interface BaotaOrder {
   auth_type: string
 }
 
+export interface BaotaTestLog {
+  step: string
+  ok: boolean
+  message: string
+  duration_ms: number
+}
+
 export interface BaotaTestResult {
   ok: boolean
   message: string
   sites: BaotaSite[]
   orders: BaotaOrder[]
+  logs: BaotaTestLog[]
 }
 
 export function fetchBaotaPanels() {
@@ -71,7 +79,8 @@ export function deleteBaotaPanel(id: number) {
 }
 
 export function testBaotaPanel(id: number) {
-  return api.post<BaotaTestResult>(`/baota/panels/${id}/test`)
+  // 后端两步测试各自最多 30s，前端留出余量，避免默认 30s 提前断开看不到日志
+  return api.post<BaotaTestResult>(`/baota/panels/${id}/test`, null, { timeout: 70000 })
 }
 
 export function fetchBaotaDockerSites(panelId: number) {

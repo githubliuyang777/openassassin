@@ -197,6 +197,24 @@ class TestDockerSites:
         assert "super-secret" not in str(exc.value)
 
 
+class TestListSites:
+    def test_reports_both_attempts(self, monkeypatch):
+        calls = []
+
+        def fake_post(ctx, path, data, raw=False):
+            calls.append(path)
+            if path == "/site":
+                raise baota_service.BaotaError("指定参数无效!")
+            return {"status": True, "data": []}
+
+        monkeypatch.setattr(baota_service, "_post", fake_post)
+        with pytest.raises(baota_service.BaotaError) as exc:
+            baota_service.list_sites({})
+        assert calls == ["/site", "/data"]
+        assert "/site: 指定参数无效!" in str(exc.value)
+        assert "/data: 返回 0 个站点" in str(exc.value)
+
+
 class TestProviderRegistry:
     def test_providers(self):
         providers = cert_provider_service.list_providers()
@@ -292,8 +310,15 @@ class TestPanelAPI:
         )
         resp = client.post(f"/api/v1/baota/panels/{panel.id}/test", headers=auth_headers)
         assert resp.status_code == 200
-        assert resp.json()["sites"] == [{"id": 1, "name": "example.com"}]
-        assert resp.json()["orders"] == []
+        body = resp.json()
+        assert body["sites"] == [{"id": 1, "name": "example.com"}]
+        assert body["orders"] == []
+        assert body["ok"] is True
+        logs = {log["step"]: log for log in body["logs"]}
+        assert logs["context"]["ok"] is True
+        assert logs["orders"] == {"step": "orders", "ok": True, "message": "读取到 0 个证书订单", "duration_ms": 0}
+        assert logs["sites"]["ok"] is True
+        assert logs["sites"]["message"] == "读取到 1 个站点"
 
     def test_test_endpoint_orders_when_site_list_fails(self, client, auth_headers, db_session, monkeypatch):
         panel = _panel(db_session)
@@ -317,6 +342,59 @@ class TestPanelAPI:
         body = resp.json()
         assert body["sites"] == []
         assert body["orders"][0]["index"] == "abc123"
+        assert body["ok"] is True
+        logs = {log["step"]: log for log in body["logs"]}
+        assert logs["orders"]["ok"] is True
+        assert logs["sites"]["ok"] is False
+        assert "站点列表不可用" in logs["sites"]["message"]
+
+    def test_test_endpoint_both_fail_returns_logs(self, client, auth_headers, db_session, monkeypatch):
+        panel = _panel(db_session)
+
+        def _fail(ctx):
+            raise baota_service.BaotaError("IP校验失败,您的访问IP为[10.0.0.10]")
+
+        monkeypatch.setattr(baota_service, "get_orders", _fail)
+        monkeypatch.setattr(baota_service, "list_sites", _fail)
+        resp = client.post(f"/api/v1/baota/panels/{panel.id}/test", headers=auth_headers)
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["ok"] is False
+        assert body["orders"] == [] and body["sites"] == []
+        assert "请查看日志" in body["message"]
+        logs = {log["step"]: log for log in body["logs"]}
+        assert logs["context"]["ok"] is True
+        assert logs["orders"]["ok"] is False
+        assert logs["sites"]["ok"] is False
+        assert "IP校验失败" in logs["orders"]["message"]
+        assert "IP校验失败" in logs["sites"]["message"]
+        assert all(isinstance(log["duration_ms"], int) for log in body["logs"])
+
+    def test_test_endpoint_empty_results(self, client, auth_headers, db_session, monkeypatch):
+        panel = _panel(db_session)
+        monkeypatch.setattr(baota_service, "get_orders", lambda ctx: [])
+        monkeypatch.setattr(baota_service, "list_sites", lambda ctx: [])
+        resp = client.post(f"/api/v1/baota/panels/{panel.id}/test", headers=auth_headers)
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["ok"] is False
+        assert body["message"] == "连接成功，但面板没有证书订单或站点"
+        logs = {log["step"]: log for log in body["logs"]}
+        assert logs["orders"]["ok"] is True
+        assert logs["sites"]["ok"] is True
+
+    def test_test_logs_redact_secrets(self, client, auth_headers, db_session, monkeypatch):
+        panel = _panel(db_session)
+
+        def _fail(ctx):
+            raise baota_service.BaotaError('{"private_key": "super-secret", "msg": "x"}')
+
+        monkeypatch.setattr(baota_service, "get_orders", _fail)
+        monkeypatch.setattr(baota_service, "list_sites", _fail)
+        resp = client.post(f"/api/v1/baota/panels/{panel.id}/test", headers=auth_headers)
+        assert resp.status_code == 200
+        assert "super-secret" not in resp.text
+        assert "[redacted]" in resp.text
 
 
 class TestDockerSiteAPI:

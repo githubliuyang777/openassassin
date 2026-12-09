@@ -94,11 +94,19 @@ class BaotaOrder(BaseModel):
     auth_type: str = ""
 
 
+class BaotaTestLog(BaseModel):
+    step: str
+    ok: bool
+    message: str
+    duration_ms: int
+
+
 class BaotaTestResponse(BaseModel):
     ok: bool = True
     message: str = ""
     sites: list[BaotaSite] = Field(default_factory=list)
     orders: list[BaotaOrder] = Field(default_factory=list)
+    logs: list[BaotaTestLog] = Field(default_factory=list)
 
 
 class CertProviderItem(BaseModel):
