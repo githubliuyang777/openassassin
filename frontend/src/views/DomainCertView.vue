@@ -279,12 +279,26 @@
         </n-space>
       </template>
     </n-modal>
+
+    <!-- Baota Panel Test Log Modal -->
+    <n-modal v-model:show="showTestLogModal" preset="card" title="宝塔面板连接测试" style="width: 760px">
+      <n-space vertical :size="12">
+        <n-alert v-if="testResult" :type="testAlertType" :title="testAlertTitle">
+          {{ testResult.message }}
+        </n-alert>
+        <n-log :log="testLogText" :rows="16" :loading="testingPanel" />
+        <n-space justify="end">
+          <n-button :disabled="!testLogText" @click="copyTestLog">复制日志</n-button>
+          <n-button type="primary" @click="showTestLogModal = false">关闭</n-button>
+        </n-space>
+      </n-space>
+    </n-modal>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, h, onMounted, onUnmounted, ref } from 'vue'
-import { useMessage, NTag, NButton, NIcon, NSpace, NDataTable, NModal, NForm, NFormItem, NInput, NInputNumber, NH3, NSwitch, NSelect, NDivider, NEllipsis, useDialog } from 'naive-ui'
+import { useMessage, NTag, NButton, NIcon, NSpace, NDataTable, NModal, NForm, NFormItem, NInput, NInputNumber, NH3, NSwitch, NSelect, NDivider, NEllipsis, NAlert, NLog, useDialog } from 'naive-ui'
 import { AddOutline, CloudUploadOutline, RefreshOutline, ServerOutline } from '@vicons/ionicons5'
 import {
   fetchDomains, addDomain, batchImportDomains, refreshAllDomains, refreshDomain,
@@ -297,7 +311,7 @@ import { fetchBaotaPanels, createBaotaPanel, updateBaotaPanel, deleteBaotaPanel,
 import { fetchCertProviders } from '@/api/cert-providers'
 import { useAuthStore } from '@/stores/auth'
 import type { DomainInfo, DomainUpdate } from '@/api/domains'
-import type { BaotaPanel, BaotaPanelUpdate, BaotaDockerSite } from '@/api/baota'
+import type { BaotaPanel, BaotaPanelUpdate, BaotaDockerSite, BaotaTestResult } from '@/api/baota'
 import type { CertProvider } from '@/api/cert-providers'
 import type { NotificationGroup } from '@/api/notification-groups'
 import type { DataTableColumn } from 'naive-ui'
@@ -432,6 +446,32 @@ const editingPanelId = ref<number | null>(null)
 const panelSaving = ref(false)
 const panelLoading = ref(false)
 const panelForm = ref({ name: '', panel_url: '', api_key: '', verify_tls: true, enabled: true })
+
+const showTestLogModal = ref(false)
+const testingPanel = ref(false)
+const testResult = ref<BaotaTestResult | null>(null)
+
+const testAllStepsOk = computed(() => {
+  const steps = (testResult.value?.logs || []).filter(
+    (log) => log.step === 'orders' || log.step === 'sites',
+  )
+  return steps.length > 0 && steps.every((log) => log.ok)
+})
+
+const testAlertType = computed<'success' | 'warning' | 'error'>(() => {
+  if (testResult.value?.ok) return 'success'
+  return testAllStepsOk.value ? 'warning' : 'error'
+})
+
+const testAlertTitle = computed(() => {
+  if (testResult.value?.ok) return '连接成功'
+  return testAllStepsOk.value ? '连接成功，但无可用数据' : '连接失败'
+})
+
+const testLogText = computed(() => {
+  if (testResult.value) return buildTestLogText(testResult.value)
+  return testingPanel.value ? '正在测试连接...' : ''
+})
 
 const panelOptions = computed(() =>
   panels.value.map((p) => ({ label: p.enabled ? p.name : `${p.name}（已禁用）`, value: p.id }))
@@ -865,13 +905,70 @@ function onPanelChange() {
   if (editForm.value.renew_mode === 'docker') void loadDockerSites()
 }
 
+function buildTestLogText(result: BaotaTestResult) {
+  const labels: Record<string, string> = {
+    context: '连接信息',
+    orders: '读取证书订单',
+    sites: '读取站点列表',
+    request: '请求',
+  }
+  const lines = [
+    `面板连接测试：${result.ok ? '成功' : '失败'}`,
+    `结果：${result.message}`,
+    '----------------------------------------',
+    ...(result.logs || []).map((log) => {
+      const status = log.ok ? '[OK]  ' : '[FAIL]'
+      const duration = log.duration_ms > 0 ? ` (${log.duration_ms}ms)` : ''
+      return `${status} ${labels[log.step] || log.step}${duration}: ${log.message}`
+    }),
+  ]
+  return lines.join('\n')
+}
+
+async function fetchPanelTest(panelId: number): Promise<BaotaTestResult> {
+  try {
+    const resp = await testBaotaPanel(panelId)
+    return resp.data
+  } catch (e: any) {
+    const detail = e.message || '连接失败'
+    return {
+      ok: false,
+      message: detail,
+      sites: [],
+      orders: [],
+      logs: [{ step: 'request', ok: false, message: detail, duration_ms: 0 }],
+    }
+  }
+}
+
+function showTestResult(result: BaotaTestResult) {
+  testResult.value = result
+  const text = buildTestLogText(result)
+  if (result.ok) console.info('[baota-test]', text)
+  else console.error('[baota-test]', text)
+  showTestLogModal.value = true
+}
+
+async function copyTestLog() {
+  try {
+    await navigator.clipboard.writeText(testLogText.value)
+    message.success('日志已复制')
+  } catch {
+    message.warning('复制失败，请手动选择日志')
+  }
+}
+
 async function handleLoadSites() {
   if (!editForm.value.panel_id) return
   loadingSites.value = true
   try {
-    const resp = await testBaotaPanel(editForm.value.panel_id)
-    const sites = resp.data.sites || []
-    const orders = resp.data.orders || []
+    const result = await fetchPanelTest(editForm.value.panel_id)
+    if (!result.ok) {
+      showTestResult(result)
+      return
+    }
+    const sites = result.sites || []
+    const orders = result.orders || []
     if (sites.length) {
       siteOptions.value = sites.map((s) => ({ label: s.name, value: s.name }))
     } else if (orders.length) {
@@ -880,9 +977,7 @@ async function handleLoadSites() {
     } else {
       siteOptions.value = []
     }
-    message.success(resp.data.message || `读取到 ${sites.length} 个站点`)
-  } catch (e: any) {
-    message.error(e.response?.data?.detail || e.message || '读取站点失败')
+    message.success(result.message || `读取到 ${sites.length} 个站点`)
   } finally {
     loadingSites.value = false
   }
@@ -1086,11 +1181,13 @@ function handleDeletePanel(panel: BaotaPanel) {
 }
 
 async function handleTestPanel(panel: BaotaPanel) {
+  testResult.value = null
+  testingPanel.value = true
+  showTestLogModal.value = true
   try {
-    const resp = await testBaotaPanel(panel.id)
-    message.success(resp.data.message || `连接成功，共 ${resp.data.sites.length} 个站点`)
-  } catch (e: any) {
-    message.error(e.response?.data?.detail || e.message || '连接失败')
+    showTestResult(await fetchPanelTest(panel.id))
+  } finally {
+    testingPanel.value = false
   }
 }
 

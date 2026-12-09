@@ -96,15 +96,9 @@ def test_panel(
     _user: dict = Depends(get_current_admin_user),
 ):
     try:
-        result = baota_service.test_panel(db, panel_id)
+        return baota_service.test_panel(db, panel_id)
     except baota_service.BaotaError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
-    return {
-        "ok": True,
-        "message": f"连接成功：{len(result['orders'])} 个证书订单 / {len(result['sites'])} 个站点",
-        "sites": result["sites"],
-        "orders": result["orders"],
-    }
 
 
 @router.get("/panels/{panel_id}/docker-sites", response_model=list[BaotaDockerSite])

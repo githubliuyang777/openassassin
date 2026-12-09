@@ -36,6 +36,8 @@ vi.mock('naive-ui', async () => {
     NDivider: slotComponent('span'),
     NEllipsis: slotComponent('span'),
     NTag: slotComponent('span'),
+    NAlert: slotComponent('div'),
+    NLog: slotComponent('pre'),
     NDataTable: defineComponent({
       name: 'NDataTable',
       props: { data: { type: Array, default: () => [] } },

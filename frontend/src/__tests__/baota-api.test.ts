@@ -53,7 +53,7 @@ describe('certificate provider api', () => {
     expect(mocks.put).toHaveBeenCalledWith('/baota/panels/1', { name: 'renamed' })
 
     testBaotaPanel(1)
-    expect(mocks.post).toHaveBeenCalledWith('/baota/panels/1/test')
+    expect(mocks.post).toHaveBeenCalledWith('/baota/panels/1/test', null, { timeout: 70000 })
 
     deleteBaotaPanel(1)
     expect(mocks.delete).toHaveBeenCalledWith('/baota/panels/1')
