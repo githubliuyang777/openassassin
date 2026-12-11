@@ -13,7 +13,7 @@ python-multipart==0.0.34
 aiofiles==25.1.0
 websockets==17.4
 pytest>=8.0
-httpx>=0.28.1
+httpx>=0.29.0
 pyyaml>=6.0
 whois>=1.20240129.2
 paramiko>=5.1.0
