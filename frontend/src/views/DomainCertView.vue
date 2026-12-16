@@ -46,7 +46,7 @@
       :loading="loading"
       :pagination="false"
       size="small"
-      :scroll-x="1950"
+      :scroll-x="2040"
       :row-key="(row: any) => row.id"
       v-model:checked-row-keys="checkedRowKeys"
     />
@@ -483,16 +483,48 @@ const providerOptions = computed(() => [
 ])
 
 function statusTag(info: DomainInfo) {
+  if (info.ssl_probe_ok === false) {
+    return h(NTag, { type: 'error', size: 'small', title: info.ssl_probe_error || '探测失败' }, { default: () => '探测失败' })
+  }
   if (info.ssl_not_after === null) {
     return h(NTag, { type: 'default', size: 'small' }, { default: () => '未检测' })
   }
   if (info.ssl_expired) {
     return h(NTag, { type: 'error', size: 'small' }, { default: () => '已过期' })
   }
+  if (info.ssl_chain_valid === false) {
+    return h(NTag, { type: 'error', size: 'small', title: info.ssl_chain_error || '证书链校验失败' }, { default: () => '证书链异常' })
+  }
   if (info.days_remaining !== null && info.days_remaining <= 30) {
     return h(NTag, { type: 'warning', size: 'small' }, { default: () => '即将过期' })
   }
   return h(NTag, { type: 'success', size: 'small' }, { default: () => '有效' })
+}
+
+function chainTooltip(row: DomainInfo) {
+  if (row.ssl_probe_ok === false) return row.ssl_probe_error || '证书探测失败'
+  const parts: string[] = []
+  if (row.ssl_chain_error) parts.push(row.ssl_chain_error)
+  if (row.ssl_chain_certs) parts.push(`服务端下发 ${row.ssl_chain_certs} 张证书`)
+  const subjects = (row.ssl_chain_info || [])
+    .map((item) => item.subject)
+    .filter((subject): subject is string => Boolean(subject))
+  if (subjects.length) parts.push(`证书链: ${subjects.join(' → ')}`)
+  return parts.join('\n') || '尚未进行证书链校验'
+}
+
+function chainTag(row: DomainInfo) {
+  const title = chainTooltip(row)
+  if (row.ssl_probe_ok === false) {
+    return h(NTag, { type: 'default', size: 'small', title }, () => '未校验')
+  }
+  if (row.ssl_chain_valid === true) {
+    return h(NTag, { type: 'success', size: 'small', title }, () => '正常')
+  }
+  if (row.ssl_chain_valid === false) {
+    return h(NTag, { type: 'error', size: 'small', title }, () => '异常')
+  }
+  return h(NTag, { type: 'default', size: 'small', title }, () => '未检测')
 }
 
 function formatTime(val: string | null) {
@@ -561,8 +593,9 @@ const columns: DataTableColumn<DomainInfo>[] = [
   { title: '告警', key: 'alert_enabled', width: 70,
     render: (row) => h(NSwitch, { size: 'small', value: row.alert_enabled, onUpdateValue: () => handleToggleAlert(row) }),
   },
+  { title: '证书链', key: 'ssl_chain_valid', width: 90, render: (r) => chainTag(r) },
   { title: '状态', key: 'ssl_expired', width: 90, render: (r) => statusTag(r) },
-  { title: '检测时间', key: 'last_checked_at', width: 170, render: (r) => formatTime(r.last_checked_at) },
+  { title: '最近校验', key: 'last_checked_at', width: 170, render: (r) => formatTime(r.last_checked_at) },
   {
     title: '操作', key: 'actions', width: 230,
     render: (row) => {

@@ -36,11 +36,19 @@ def get_monitor_summary(db: Session) -> dict:
     dc_expired = 0
     dc_expiring = 0
     dc_valid = 0
+    dc_failed = 0
+    dc_chain_invalid = 0
     dc_items = []
     for d in domains:
-        if d.ssl_expired:
+        if d.ssl_probe_ok is False:
+            dc_failed += 1
+            days_remaining = None
+        elif d.ssl_expired:
             dc_expired += 1
             days_remaining = 0
+        elif d.ssl_chain_valid is False:
+            dc_chain_invalid += 1
+            days_remaining = (d.ssl_not_after - now).days if d.ssl_not_after else None
         elif d.ssl_not_after and d.ssl_not_after <= threshold:
             dc_expiring += 1
             days_remaining = (d.ssl_not_after - now).days
@@ -91,6 +99,8 @@ def get_monitor_summary(db: Session) -> dict:
             "valid": dc_valid,
             "expiring": dc_expiring,
             "expired": dc_expired,
+            "failed": dc_failed,
+            "chain_invalid": dc_chain_invalid,
             "items": dc_items,
         },
         "domain_whois": {

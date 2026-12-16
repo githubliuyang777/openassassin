@@ -313,3 +313,80 @@ class TestCertNotification:
         )
 
         cert_renew_service._notify(domain.id, False, "failed")
+
+
+def _domain_cert(db, **overrides):
+    data = {
+        "domain": "chain.example.com",
+        "port": 443,
+        "ssl_not_after": china_now() + timedelta(days=60),
+        "ssl_probe_ok": True,
+        "ssl_chain_valid": False,
+        "ssl_chain_error": "缺少中间证书",
+        "alert_enabled": True,
+    }
+    data.update(overrides)
+    domain = Domain(**data)
+    db.add(domain)
+    db.commit()
+    db.refresh(domain)
+    return domain
+
+
+class TestDomainCertAlertState:
+    def test_delivered_advances_state(self, db_session, monkeypatch):
+        domain = _domain_cert(db_session)
+        sent = []
+
+        def fake(db, group_id, fallback, subject, body):
+            sent.append((subject, body))
+            return _delivered()
+
+        monkeypatch.setattr(notification_service, "send_group_notification", fake)
+
+        assert alert_service.check_and_alert(db_session) == 1
+        db_session.refresh(domain)
+        assert domain.last_alerted_at is not None
+        assert domain.last_alerted_kind == "chain"
+        assert "证书链异常" in sent[0][0]
+        assert "缺少中间证书" in sent[0][1]
+
+    def test_undelivered_does_not_advance(self, db_session, monkeypatch):
+        domain = _domain_cert(db_session)
+        monkeypatch.setattr(
+            notification_service, "send_group_notification",
+            lambda *args, **kwargs: _undelivered(),
+        )
+
+        assert alert_service.check_and_alert(db_session) == 0
+        db_session.refresh(domain)
+        assert domain.last_alerted_at is None
+        assert domain.last_alerted_kind == ""
+
+    def test_same_kind_dedup_within_24h(self, db_session, monkeypatch):
+        _domain_cert(
+            db_session,
+            last_alerted_at=china_now() - timedelta(hours=1),
+            last_alerted_kind="chain",
+        )
+        monkeypatch.setattr(
+            notification_service, "send_group_notification",
+            lambda *args, **kwargs: _delivered(),
+        )
+
+        assert alert_service.check_and_alert(db_session) == 0
+
+    def test_kind_change_resends(self, db_session, monkeypatch):
+        domain = _domain_cert(
+            db_session,
+            last_alerted_at=china_now() - timedelta(hours=1),
+            last_alerted_kind="expiring",
+        )
+        monkeypatch.setattr(
+            notification_service, "send_group_notification",
+            lambda *args, **kwargs: _delivered(),
+        )
+
+        assert alert_service.check_and_alert(db_session) == 1
+        db_session.refresh(domain)
+        assert domain.last_alerted_kind == "chain"

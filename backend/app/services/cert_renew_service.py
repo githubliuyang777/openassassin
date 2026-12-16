@@ -8,7 +8,7 @@ from app.config import settings
 from app.database import SessionLocal, china_now
 from app.models.domain import Domain
 from app.services import cert_provider_service
-from app.services.domain_service import check_domain_cert
+from app.services.domain_service import apply_cert_probe, check_domain_cert
 from app.services.notification_service import send_group_notification
 
 logger = logging.getLogger(__name__)
@@ -65,12 +65,7 @@ def _set_status(domain_id: int, status: str, error: str = "", info: dict | None 
         dom.last_renew_status = status
         dom.last_renew_error = (error or "")[:512]
         if info:
-            dom.ssl_subject = info.get("ssl_subject")
-            dom.ssl_issuer = info.get("ssl_issuer")
-            dom.ssl_not_before = info.get("ssl_not_before")
-            dom.ssl_not_after = info.get("ssl_not_after")
-            dom.ssl_expired = bool(info.get("ssl_expired"))
-            dom.last_checked_at = info.get("last_checked_at")
+            apply_cert_probe(dom, info)
         db.commit()
     finally:
         db.close()

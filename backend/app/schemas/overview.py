@@ -28,6 +28,8 @@ class DomainCertOverview(BaseModel):
     valid: int
     expiring: int
     expired: int
+    failed: int = 0
+    chain_invalid: int = 0
     items: list[DomainCertSummary]
 
 

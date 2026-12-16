@@ -60,6 +60,14 @@ def _migrate_domains_table():
         ("ssl_not_before", "DATETIME"),
         ("ssl_not_after", "DATETIME"),
         ("ssl_expired", "BOOLEAN DEFAULT 0"),
+        ("ssl_probe_ok", "BOOLEAN DEFAULT 1"),
+        ("ssl_probe_error", "VARCHAR(512) DEFAULT ''"),
+        ("ssl_chain_valid", "BOOLEAN DEFAULT NULL"),
+        ("ssl_chain_error", "VARCHAR(512) DEFAULT ''"),
+        ("ssl_chain_certs", "INTEGER DEFAULT 0"),
+        ("ssl_chain_info", "TEXT DEFAULT '[]'"),
+        ("last_alerted_at", "DATETIME"),
+        ("last_alerted_kind", "VARCHAR(16) DEFAULT ''"),
         ("alert_enabled", "BOOLEAN DEFAULT 1"),
         ("last_checked_at", "DATETIME"),
         ("notification_group_id", "INTEGER"),
@@ -138,6 +146,8 @@ def _repair_stale_data():
         # Fill NULL booleans with their intended defaults
         for table, col, default in [
             ("domains", "alert_enabled", "1"),
+            ("domains", "ssl_probe_ok", "1"),
+            ("domains", "ssl_chain_certs", "0"),
             ("domain_whois", "alert_enabled", "1"),
             ("credentials", "alert_enabled", "1"),
             ("subscriptions", "alert_enabled", "1"),
@@ -165,11 +175,23 @@ def _repair_stale_data():
             ("executions", "trace_id"),
             ("domains", "last_renew_status"),
             ("domains", "last_renew_error"),
+            ("domains", "ssl_probe_error"),
+            ("domains", "ssl_chain_error"),
+            ("domains", "last_alerted_kind"),
         ]:
             try:
                 conn.execute(text(f"UPDATE {table} SET {col} = '' WHERE {col} IS NULL"))
             except Exception:
                 pass
+
+        # Fill NULL chain info with empty JSON array
+        try:
+            conn.execute(text(
+                "UPDATE domains SET ssl_chain_info = '[]' "
+                "WHERE ssl_chain_info IS NULL OR ssl_chain_info = ''"
+            ))
+        except Exception:
+            pass
 
         # Set updated_at from created_at where NULL (hosts)
         try:

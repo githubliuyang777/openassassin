@@ -19,6 +19,12 @@ export interface DomainInfo {
   ssl_not_before: string | null
   ssl_not_after: string | null
   ssl_expired: boolean
+  ssl_probe_ok: boolean
+  ssl_probe_error: string
+  ssl_chain_valid: boolean | null
+  ssl_chain_error: string
+  ssl_chain_certs: number
+  ssl_chain_info: Array<{ subject?: string; issuer?: string }>
   alert_enabled: boolean
   notification_group_id: number | null
   cert_provider: string
