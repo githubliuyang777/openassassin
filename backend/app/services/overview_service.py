@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
@@ -13,6 +13,8 @@ def get_monitor_summary(db: Session) -> dict:
     """获取站点监控、域名证书、域名监控的汇总统计"""
     now = china_now()
     threshold = now + timedelta(days=settings.alert_before_days)
+    ssl_now = datetime.now(timezone.utc).replace(tzinfo=None)
+    ssl_threshold = ssl_now + timedelta(days=settings.alert_before_days)
 
     # 1. 站点监控
     site_monitors = db.query(SiteMonitor).all()
@@ -36,17 +38,25 @@ def get_monitor_summary(db: Session) -> dict:
     dc_expired = 0
     dc_expiring = 0
     dc_valid = 0
+    dc_failed = 0
+    dc_chain_invalid = 0
     dc_items = []
     for d in domains:
-        if d.ssl_expired:
+        if d.ssl_probe_ok is False:
+            dc_failed += 1
+            days_remaining = None
+        elif d.ssl_expired or (d.ssl_not_after and d.ssl_not_after <= ssl_now):
             dc_expired += 1
             days_remaining = 0
-        elif d.ssl_not_after and d.ssl_not_after <= threshold:
+        elif d.ssl_chain_valid is False:
+            dc_chain_invalid += 1
+            days_remaining = (d.ssl_not_after - ssl_now).days if d.ssl_not_after else None
+        elif d.ssl_not_after and d.ssl_not_after <= ssl_threshold:
             dc_expiring += 1
-            days_remaining = (d.ssl_not_after - now).days
+            days_remaining = max(1, (d.ssl_not_after - ssl_now).days)
         else:
             dc_valid += 1
-            days_remaining = (d.ssl_not_after - now).days if d.ssl_not_after else None
+            days_remaining = (d.ssl_not_after - ssl_now).days if d.ssl_not_after else None
 
         dc_items.append({
             "id": d.id,
@@ -91,6 +101,8 @@ def get_monitor_summary(db: Session) -> dict:
             "valid": dc_valid,
             "expiring": dc_expiring,
             "expired": dc_expired,
+            "failed": dc_failed,
+            "chain_invalid": dc_chain_invalid,
             "items": dc_items,
         },
         "domain_whois": {

@@ -1,5 +1,5 @@
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
@@ -60,7 +60,92 @@ def _cred_message(name: str, days_left: int) -> str:
 
 
 def _cert_message(name: str, days_left: int) -> str:
-    return f"域名 {name} SSL证书将于 {days_left} 天后过期" if days_left > 0 else f"域名 {name} SSL证书已过期 {-days_left} 天"
+    if days_left > 0:
+        return f"域名 {name} SSL证书将于 {days_left} 天后过期"
+    return f"域名 {name} SSL证书已过期 {max(1, -days_left)} 天"
+
+
+def _ssl_now() -> datetime:
+    """Certificate times are stored as naive UTC."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _china_time_str(value) -> str:
+    return (value + timedelta(hours=8)).strftime('%Y-%m-%d %H:%M') if value else "-"
+
+
+def _domain_cert_issue(domain: Domain, now, threshold) -> dict | None:
+    """Return the highest-priority certificate issue for a domain."""
+    if not domain.alert_enabled:
+        return None
+    if domain.ssl_probe_ok is False:
+        return {
+            "kind": "probe",
+            "severity": SEVERITY_DANGER,
+            "message": f"域名 {domain.domain} 证书探测失败: {domain.ssl_probe_error or '无法连接或握手失败'}",
+            "days_remaining": 0,
+        }
+    if domain.ssl_expired or (domain.ssl_not_after and domain.ssl_not_after <= now):
+        if domain.ssl_not_after:
+            days_left = (domain.ssl_not_after - now).days
+            return {
+                "kind": "expired",
+                "severity": SEVERITY_DANGER,
+                "message": _cert_message(domain.domain, days_left),
+                "days_remaining": days_left,
+            }
+        return {
+            "kind": "expired",
+            "severity": SEVERITY_DANGER,
+            "message": f"域名 {domain.domain} SSL证书已过期",
+            "days_remaining": 0,
+        }
+    if domain.ssl_chain_valid is False:
+        return {
+            "kind": "chain",
+            "severity": SEVERITY_DANGER,
+            "message": f"域名 {domain.domain} 证书链异常: {domain.ssl_chain_error or '证书链校验失败'}",
+            "days_remaining": 0,
+        }
+    if domain.ssl_not_after and domain.ssl_not_after <= threshold:
+        days_left = max(1, (domain.ssl_not_after - now).days)
+        return {
+            "kind": "expiring",
+            "severity": SEVERITY_WARNING,
+            "message": _cert_message(domain.domain, days_left),
+            "days_remaining": days_left,
+        }
+    return None
+
+
+def _domain_alert_notification(domain: Domain, issue: dict) -> tuple[str, str]:
+    titles = {
+        "probe": "域名证书探测失败",
+        "expired": "域名证书已过期",
+        "chain": "域名证书链异常",
+        "expiring": "域名证书即将过期",
+    }
+    title = titles.get(issue["kind"], "域名证书异常")
+    lines = [
+        issue["message"],
+        "",
+        f"域名: {domain.domain}",
+        f"端口: {domain.port}",
+        f"最近校验: {_china_time_str(domain.last_checked_at)}",
+    ]
+    if domain.ssl_probe_error:
+        lines.append(f"探测错误: {domain.ssl_probe_error}")
+    if domain.ssl_chain_error:
+        lines.append(f"证书链错误: {domain.ssl_chain_error}")
+    if domain.ssl_chain_certs:
+        lines.append(f"服务端下发证书数: {domain.ssl_chain_certs}")
+    if domain.ssl_not_after:
+        lines.append(f"证书到期时间: {_china_time_str(domain.ssl_not_after)} (北京时间)")
+        if issue["kind"] != "expired":
+            lines.append(f"剩余天数: {max(0, (domain.ssl_not_after - _ssl_now()).days)} 天")
+    elif issue["kind"] in ("expired", "expiring"):
+        lines.append(f"剩余天数: {issue['days_remaining']} 天")
+    return f"[openAssassin] {title}: {domain.domain}", "\n".join(lines)
 
 
 def _whois_message(name: str, days_left: int) -> str:
@@ -70,6 +155,8 @@ def _whois_message(name: str, days_left: int) -> str:
 def get_all_alerts(db: Session) -> list[dict]:
     now = china_now()
     threshold = now + timedelta(days=settings.alert_before_days)
+    ssl_now = _ssl_now()
+    ssl_threshold = ssl_now + timedelta(days=settings.alert_before_days)
     alerts: list[dict] = []
 
     # 1. Credential expiry
@@ -86,19 +173,23 @@ def get_all_alerts(db: Session) -> list[dict]:
                            "expires_at", "name", _cred_message,
                            "/credentials", now, alerts)
 
-    # 2. Domain SSL certificate expiry
+    # 2. Domain SSL certificate expiry, chain trust and probe failures
     domains = (
         db.query(Domain)
-        .filter(
-            Domain.ssl_not_after.isnot(None),
-            Domain.ssl_not_after <= threshold,
-            Domain.alert_enabled.is_(True),
-        )
+        .filter(Domain.alert_enabled.is_(True))
         .all()
     )
-    _collect_expiry_alerts(domains, "cert", SOURCE_DOMAIN_CERT,
-                           "ssl_not_after", "domain", _cert_message,
-                           "/monitor/domains", now, alerts)
+    for dom in domains:
+        issue = _domain_cert_issue(dom, ssl_now, ssl_threshold)
+        if issue:
+            alerts.append({
+                "id": f"cert-{dom.id}",
+                "source": SOURCE_DOMAIN_CERT,
+                "message": issue["message"],
+                "severity": issue["severity"],
+                "link": "/monitor/domains",
+                "days_remaining": issue["days_remaining"],
+            })
 
     # 3. Domain WHOIS expiry
     whois_entries = (
@@ -208,11 +299,13 @@ def get_all_alerts(db: Session) -> list[dict]:
 
 
 def check_and_alert(db: Session) -> int:
-    """Check for credentials nearing expiry and send alerts. Returns count of alerts sent."""
+    """Check expiring credentials and domain certificate issues; send notifications."""
     from app.services.notification_service import send_group_notification
 
     now = china_now()
     threshold = now + timedelta(days=settings.alert_before_days)
+    ssl_now = _ssl_now()
+    ssl_threshold = ssl_now + timedelta(days=settings.alert_before_days)
     expiring = (
         db.query(Credential)
         .filter(
@@ -255,4 +348,39 @@ def check_and_alert(db: Session) -> int:
                 )
         except Exception as exc:
             logger.warning("Credential alert for %s failed: %s", cred.name, type(exc).__name__)
+
+    domains = (
+        db.query(Domain)
+        .filter(Domain.alert_enabled.is_(True))
+        .all()
+    )
+    for dom in domains:
+        issue = _domain_cert_issue(dom, ssl_now, ssl_threshold)
+        if not issue:
+            continue
+        if (
+            dom.last_alerted_at
+            and dom.last_alerted_at > now - timedelta(days=1)
+            and (dom.last_alerted_kind or "") == issue["kind"]
+        ):
+            continue
+        try:
+            subject, body = _domain_alert_notification(dom, issue)
+            result = send_group_notification(
+                db, dom.notification_group_id,
+                settings.alert_email, subject, body,
+            )
+            if result.delivered:
+                dom.last_alerted_at = now
+                dom.last_alerted_kind = issue["kind"]
+                db.commit()
+                sent += 1
+            else:
+                logger.warning(
+                    "Domain cert alert for %s was not delivered: %s",
+                    dom.domain,
+                    "; ".join(result.errors),
+                )
+        except Exception as exc:
+            logger.warning("Domain cert alert for %s failed: %s", dom.domain, type(exc).__name__)
     return sent

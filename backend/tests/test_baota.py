@@ -930,6 +930,49 @@ class TestRenewalService:
         assert cert_renew_service.auto_renew_domains() == 1
         assert called == [dom.id]
 
+    def test_probe_failed_not_auto_renewed(self, db_session, monkeypatch):
+        panel = _panel(db_session)
+        dom = _domain(db_session, panel_id=panel.id, ssl_probe_ok=False, ssl_not_after=None)
+
+        def _unexpected(*args, **kwargs):
+            raise AssertionError("should not be called")
+
+        monkeypatch.setattr(baota_service, "start_renewal", _unexpected)
+        assert cert_renew_service._renew_domain(dom.id, force=False) == 0
+
+    def test_unknown_baseline_is_not_extended(self):
+        assert cert_renew_service._is_extended(None, None, _cert_info(days=90)) is False
+
+    def test_missing_expiry_snapshots_baseline_before_renew(self, db_session, monkeypatch):
+        panel = _panel(db_session)
+        dom = _domain(db_session, panel_id=panel.id, ssl_probe_ok=False, ssl_not_after=None)
+        baseline = _cert_info(days=2)
+        baseline_calls = []
+        captured = {}
+
+        def fake_check(domain, port):
+            baseline_calls.append((domain, port))
+            return baseline
+
+        def fake_poll(domain, port, old_before, old_after, seconds):
+            captured["old_after"] = old_after
+            return None
+
+        monkeypatch.setattr(cert_renew_service, "check_domain_cert", fake_check)
+        monkeypatch.setattr(cert_renew_service, "_poll_for_new_cert", fake_poll)
+        monkeypatch.setattr(
+            baota_service, "start_renewal",
+            lambda domain_name, config: {"site_name": "example.com", "index": "", "direct": False},
+        )
+        monkeypatch.setattr(cert_renew_service, "send_group_notification", lambda *args, **kwargs: None)
+
+        assert cert_renew_service._renew_domain(dom.id, force=True) == 0
+        assert baseline_calls == [("example.com", 443)]
+        assert captured["old_after"] == baseline["ssl_not_after"]
+        db_session.expire_all()
+        dom = db_session.get(Domain, dom.id)
+        assert dom.last_renew_status == "failed"
+
     def test_stale_pending_marked_failed(self, db_session):
         panel = _panel(db_session)
         dom = _domain(

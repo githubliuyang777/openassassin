@@ -29,6 +29,12 @@ class DomainResponse(BaseModel):
     ssl_not_before: datetime | None = None
     ssl_not_after: datetime | None = None
     ssl_expired: bool = False
+    ssl_probe_ok: bool = True
+    ssl_probe_error: str = ""
+    ssl_chain_valid: bool | None = None
+    ssl_chain_error: str = ""
+    ssl_chain_certs: int = 0
+    ssl_chain_info: list[dict] = Field(default_factory=list)
     alert_enabled: bool = True
     notification_group_id: int | None = None
     cert_provider: str = "none"

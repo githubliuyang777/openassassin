@@ -61,11 +61,12 @@
       <template #header-extra>
         <n-text type="primary">查看全部 →</n-text>
       </template>
-      <n-grid :cols="4" :x-gap="16">
+      <n-grid :cols="5" :x-gap="16">
         <n-grid-item><n-statistic label="总计" :value="monitorSummary.domain_certs.total" /></n-grid-item>
         <n-grid-item><n-statistic label="有效" :value="monitorSummary.domain_certs.valid"><template #suffix><n-text type="success">✓</n-text></template></n-statistic></n-grid-item>
         <n-grid-item><n-statistic label="即将过期" :value="monitorSummary.domain_certs.expiring"><template #suffix><n-text v-if="monitorSummary.domain_certs.expiring > 0" type="warning">⚠️</n-text></template></n-statistic></n-grid-item>
         <n-grid-item><n-statistic label="已过期" :value="monitorSummary.domain_certs.expired"><template #suffix><n-text v-if="monitorSummary.domain_certs.expired > 0" type="error">✗</n-text></template></n-statistic></n-grid-item>
+        <n-grid-item><n-statistic label="校验异常" :value="(monitorSummary.domain_certs.failed || 0) + (monitorSummary.domain_certs.chain_invalid || 0)"><template #suffix><n-text v-if="(monitorSummary.domain_certs.failed || 0) + (monitorSummary.domain_certs.chain_invalid || 0) > 0" type="error">✗</n-text></template></n-statistic></n-grid-item>
       </n-grid>
     </n-card>
 
@@ -104,7 +105,7 @@ const stats = reactive({ scripts: 0, credentials: 0, todayExecutions: 0, success
 const hostStats = reactive({ total: 0, online: 0, offline: 0, avgCpu: 0, avgMem: 0 })
 const defaultMonitorSummary: MonitorSummary = {
   site_monitors: { total: 0, up: 0, down: 0, items: [] },
-  domain_certs: { total: 0, valid: 0, expiring: 0, expired: 0, items: [] },
+  domain_certs: { total: 0, valid: 0, expiring: 0, expired: 0, failed: 0, chain_invalid: 0, items: [] },
   domain_whois: { total: 0, valid: 0, expiring: 0, expired: 0, items: [] },
 }
 const monitorSummary = reactive<MonitorSummary>(defaultMonitorSummary)

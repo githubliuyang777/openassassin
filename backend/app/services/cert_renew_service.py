@@ -8,7 +8,7 @@ from app.config import settings
 from app.database import SessionLocal, china_now
 from app.models.domain import Domain
 from app.services import cert_provider_service
-from app.services.domain_service import check_domain_cert
+from app.services.domain_service import apply_cert_probe, check_domain_cert
 from app.services.notification_service import send_group_notification
 
 logger = logging.getLogger(__name__)
@@ -32,7 +32,8 @@ def _is_extended(old_before, old_after, info: dict) -> bool:
     if not new_after:
         return False
     if old_after is None:
-        return True
+        # 没有基线到期时间时无法证明证书已更新
+        return False
     if new_after <= old_after:
         return False
     if old_before is not None and new_before is not None and new_before <= old_before:
@@ -65,12 +66,7 @@ def _set_status(domain_id: int, status: str, error: str = "", info: dict | None 
         dom.last_renew_status = status
         dom.last_renew_error = (error or "")[:512]
         if info:
-            dom.ssl_subject = info.get("ssl_subject")
-            dom.ssl_issuer = info.get("ssl_issuer")
-            dom.ssl_not_before = info.get("ssl_not_before")
-            dom.ssl_not_after = info.get("ssl_not_after")
-            dom.ssl_expired = bool(info.get("ssl_expired"))
-            dom.last_checked_at = info.get("last_checked_at")
+            apply_cert_probe(dom, info)
         db.commit()
     finally:
         db.close()
@@ -124,10 +120,11 @@ def _renew_domain(domain_id: int, force: bool = False) -> int:
         old_after = dom.ssl_not_after
         config = dom.cert_provider_config or {}
         auto_renew = bool(dom.cert_auto_renew)
+        probe_ok = dom.ssl_probe_ok
         last_attempt = dom.last_renew_attempt_at
 
         if not force:
-            if not auto_renew:
+            if not auto_renew or probe_ok is False:
                 return 0
             now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
             if old_after is not None and old_after > now_utc + timedelta(days=settings.alert_before_days):
@@ -156,6 +153,12 @@ def _renew_domain(domain_id: int, force: bool = False) -> int:
         db.close()
 
     try:
+        if old_after is None:
+            # 探测失败会清空旧到期时间；续签前重新探测一次作为对比基线
+            baseline = check_domain_cert(domain_name, port)
+            if baseline:
+                old_before = baseline.get("ssl_not_before")
+                old_after = baseline.get("ssl_not_after")
         renewal = provider.start_renewal(domain_name, config)
         info = _poll_for_new_cert(domain_name, port, old_before, old_after, TLS_POLL_SECONDS)
         if info is None and (renewal.get("index") or renewal.get("ssl_hash")):

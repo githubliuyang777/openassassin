@@ -153,6 +153,79 @@ class TestAlertsDomainCert:
         resp = client.get("/api/v1/alerts/summary", headers=auth_headers)
         assert resp.json() == []
 
+    def test_domain_cert_chain_invalid_far_expiry(self, client, auth_headers, db_session):
+        now = china_now()
+        domain = Domain(
+            domain="chain.example.com", port=443,
+            ssl_not_after=now + timedelta(days=90),
+            ssl_chain_valid=False,
+            ssl_chain_error="证书链不完整：缺少中间证书（服务端下发 1 张证书）",
+            alert_enabled=True,
+        )
+        db_session.add(domain)
+        db_session.commit()
+
+        resp = client.get("/api/v1/alerts/summary", headers=auth_headers)
+        data = resp.json()
+        assert len(data) == 1
+        assert data[0]["id"] == f"cert-{domain.id}"
+        assert data[0]["source"] == "domain_cert"
+        assert data[0]["severity"] == "danger"
+        assert "证书链异常" in data[0]["message"]
+        assert "缺少中间证书" in data[0]["message"]
+
+    def test_domain_cert_probe_failed(self, client, auth_headers, db_session):
+        domain = Domain(
+            domain="probe.example.com", port=443,
+            ssl_probe_ok=False,
+            ssl_probe_error="连接被拒绝",
+            alert_enabled=True,
+        )
+        db_session.add(domain)
+        db_session.commit()
+
+        resp = client.get("/api/v1/alerts/summary", headers=auth_headers)
+        data = resp.json()
+        assert len(data) == 1
+        assert data[0]["id"] == f"cert-{domain.id}"
+        assert data[0]["severity"] == "danger"
+        assert "探测失败" in data[0]["message"]
+        assert "连接被拒绝" in data[0]["message"]
+
+    def test_domain_cert_expired_takes_priority_over_chain(self, client, auth_headers, db_session):
+        now = china_now()
+        domain = Domain(
+            domain="expired.example.com", port=443,
+            ssl_not_after=now - timedelta(days=2),
+            ssl_expired=True,
+            ssl_chain_valid=False,
+            ssl_chain_error="证书已过期",
+            alert_enabled=True,
+        )
+        db_session.add(domain)
+        db_session.commit()
+
+        resp = client.get("/api/v1/alerts/summary", headers=auth_headers)
+        data = resp.json()
+        assert len(data) == 1
+        assert data[0]["severity"] == "danger"
+        assert "已过期" in data[0]["message"]
+        assert "证书链异常" not in data[0]["message"]
+
+    def test_domain_cert_valid_chain_far_expiry_no_alert(self, client, auth_headers, db_session):
+        now = china_now()
+        domain = Domain(
+            domain="good.example.com", port=443,
+            ssl_not_after=now + timedelta(days=90),
+            ssl_chain_valid=True,
+            alert_enabled=True,
+        )
+        db_session.add(domain)
+        db_session.commit()
+
+        resp = client.get("/api/v1/alerts/summary", headers=auth_headers)
+        assert resp.json() == []
+
 
 class TestAlertsDomainWhois:
     def test_domain_whois_expiring(self, client, auth_headers, db_session):

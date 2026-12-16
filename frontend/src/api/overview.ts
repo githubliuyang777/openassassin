@@ -27,6 +27,8 @@ export interface DomainCertOverview {
   valid: number
   expiring: number
   expired: number
+  failed: number
+  chain_invalid: number
   items: DomainCertSummary[]
 }
 
