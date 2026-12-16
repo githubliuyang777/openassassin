@@ -1,5 +1,5 @@
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
@@ -60,7 +60,18 @@ def _cred_message(name: str, days_left: int) -> str:
 
 
 def _cert_message(name: str, days_left: int) -> str:
-    return f"域名 {name} SSL证书将于 {days_left} 天后过期" if days_left > 0 else f"域名 {name} SSL证书已过期 {-days_left} 天"
+    if days_left > 0:
+        return f"域名 {name} SSL证书将于 {days_left} 天后过期"
+    return f"域名 {name} SSL证书已过期 {max(1, -days_left)} 天"
+
+
+def _ssl_now() -> datetime:
+    """Certificate times are stored as naive UTC."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _china_time_str(value) -> str:
+    return (value + timedelta(hours=8)).strftime('%Y-%m-%d %H:%M') if value else "-"
 
 
 def _domain_cert_issue(domain: Domain, now, threshold) -> dict | None:
@@ -74,7 +85,7 @@ def _domain_cert_issue(domain: Domain, now, threshold) -> dict | None:
             "message": f"域名 {domain.domain} 证书探测失败: {domain.ssl_probe_error or '无法连接或握手失败'}",
             "days_remaining": 0,
         }
-    if domain.ssl_expired:
+    if domain.ssl_expired or (domain.ssl_not_after and domain.ssl_not_after <= now):
         if domain.ssl_not_after:
             days_left = (domain.ssl_not_after - now).days
             return {
@@ -97,11 +108,10 @@ def _domain_cert_issue(domain: Domain, now, threshold) -> dict | None:
             "days_remaining": 0,
         }
     if domain.ssl_not_after and domain.ssl_not_after <= threshold:
-        days_left = (domain.ssl_not_after - now).days
-        kind = "expired" if days_left <= 0 else "expiring"
+        days_left = max(1, (domain.ssl_not_after - now).days)
         return {
-            "kind": kind,
-            "severity": SEVERITY_DANGER if days_left <= 0 else SEVERITY_WARNING,
+            "kind": "expiring",
+            "severity": SEVERITY_WARNING,
             "message": _cert_message(domain.domain, days_left),
             "days_remaining": days_left,
         }
@@ -121,7 +131,7 @@ def _domain_alert_notification(domain: Domain, issue: dict) -> tuple[str, str]:
         "",
         f"域名: {domain.domain}",
         f"端口: {domain.port}",
-        f"最近校验: {domain.last_checked_at.strftime('%Y-%m-%d %H:%M') if domain.last_checked_at else '-'}",
+        f"最近校验: {_china_time_str(domain.last_checked_at)}",
     ]
     if domain.ssl_probe_error:
         lines.append(f"探测错误: {domain.ssl_probe_error}")
@@ -130,8 +140,10 @@ def _domain_alert_notification(domain: Domain, issue: dict) -> tuple[str, str]:
     if domain.ssl_chain_certs:
         lines.append(f"服务端下发证书数: {domain.ssl_chain_certs}")
     if domain.ssl_not_after:
-        lines.append(f"证书到期时间: {domain.ssl_not_after.strftime('%Y-%m-%d %H:%M')}")
-    if issue["kind"] in ("expired", "expiring"):
+        lines.append(f"证书到期时间: {_china_time_str(domain.ssl_not_after)} (北京时间)")
+        if issue["kind"] != "expired":
+            lines.append(f"剩余天数: {max(0, (domain.ssl_not_after - _ssl_now()).days)} 天")
+    elif issue["kind"] in ("expired", "expiring"):
         lines.append(f"剩余天数: {issue['days_remaining']} 天")
     return f"[openAssassin] {title}: {domain.domain}", "\n".join(lines)
 
@@ -143,6 +155,8 @@ def _whois_message(name: str, days_left: int) -> str:
 def get_all_alerts(db: Session) -> list[dict]:
     now = china_now()
     threshold = now + timedelta(days=settings.alert_before_days)
+    ssl_now = _ssl_now()
+    ssl_threshold = ssl_now + timedelta(days=settings.alert_before_days)
     alerts: list[dict] = []
 
     # 1. Credential expiry
@@ -166,7 +180,7 @@ def get_all_alerts(db: Session) -> list[dict]:
         .all()
     )
     for dom in domains:
-        issue = _domain_cert_issue(dom, now, threshold)
+        issue = _domain_cert_issue(dom, ssl_now, ssl_threshold)
         if issue:
             alerts.append({
                 "id": f"cert-{dom.id}",
@@ -290,6 +304,8 @@ def check_and_alert(db: Session) -> int:
 
     now = china_now()
     threshold = now + timedelta(days=settings.alert_before_days)
+    ssl_now = _ssl_now()
+    ssl_threshold = ssl_now + timedelta(days=settings.alert_before_days)
     expiring = (
         db.query(Credential)
         .filter(
@@ -339,7 +355,7 @@ def check_and_alert(db: Session) -> int:
         .all()
     )
     for dom in domains:
-        issue = _domain_cert_issue(dom, now, threshold)
+        issue = _domain_cert_issue(dom, ssl_now, ssl_threshold)
         if not issue:
             continue
         if (

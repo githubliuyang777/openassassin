@@ -191,6 +191,36 @@ class TestProbeDomainCert:
         assert result is not None
         assert result["ssl_chain_valid"] is False
 
+    def test_fallback_fetch_failure_is_probe_failure(self, monkeypatch, certs):
+        def fake(domain, port, strict):
+            if strict:
+                raise _verify_error(20, "unable to get local issuer certificate")
+            raise ConnectionResetError()
+
+        monkeypatch.setattr(domain_service, "_fetch_chain", fake)
+        result = domain_service.probe_domain_cert("example.com", 443)
+
+        assert result["ok"] is False
+        assert result["ssl_probe_ok"] is False
+        assert "证书链不完整" in result["ssl_probe_error"]
+        assert "连接失败" in result["ssl_probe_error"]
+        assert result["ssl_subject"] is None
+        assert domain_service.check_domain_cert("example.com", 443) is None
+
+    def test_missing_intermediate_without_chain_api(self, monkeypatch, certs):
+        _mock_chain(
+            monkeypatch,
+            [certs["leaf"]],
+            certs["leaf"],
+            _verify_error(20, "unable to get local issuer certificate"),
+        )
+        monkeypatch.setattr(domain_service, "_HAS_CHAIN_API", False)
+        result = domain_service.probe_domain_cert("example.com", 443)
+
+        assert result["ssl_chain_valid"] is False
+        assert "缺少中间证书或根证书不受信任" in result["ssl_chain_error"]
+        assert "服务端下发" not in result["ssl_chain_error"]
+
 
 class TestApplyCertProbe:
     def test_refresh_clears_stale_cert_on_probe_failure(self, db_session, monkeypatch):
@@ -280,6 +310,29 @@ class TestApplyCertProbe:
         assert dom.ssl_probe_ok is True
         assert dom.ssl_chain_valid is None
         assert dom.ssl_chain_info == "[]"
+
+    def test_long_chain_info_is_not_truncated(self, db_session):
+        dom = Domain(domain="long-chain.example.com", port=443)
+        db_session.add(dom)
+        chain_info = [
+            {"subject": f"CN={'a' * 250}-{i}", "issuer": f"CN={'b' * 250}-{i}"}
+            for i in range(10)
+        ]
+        domain_service.apply_cert_probe(dom, {
+            "ssl_probe_ok": True,
+            "ssl_chain_valid": True,
+            "ssl_chain_error": "",
+            "ssl_chain_certs": 10,
+            "ssl_chain_info": chain_info,
+            "last_checked_at": None,
+        })
+        db_session.commit()
+        db_session.refresh(dom)
+
+        data = domain_service.domain_dict(dom)
+        assert len(data["ssl_chain_info"]) == 10
+        assert data["ssl_chain_info"][0]["subject"] == chain_info[0]["subject"]
+        assert data["ssl_chain_info"][-1]["issuer"] == chain_info[-1]["issuer"]
 
 
 class TestMonitorOverview:

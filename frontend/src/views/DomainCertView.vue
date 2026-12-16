@@ -486,14 +486,14 @@ function statusTag(info: DomainInfo) {
   if (info.ssl_probe_ok === false) {
     return h(NTag, { type: 'error', size: 'small', title: info.ssl_probe_error || '探测失败' }, { default: () => '探测失败' })
   }
-  if (info.ssl_not_after === null) {
-    return h(NTag, { type: 'default', size: 'small' }, { default: () => '未检测' })
-  }
   if (info.ssl_expired) {
     return h(NTag, { type: 'error', size: 'small' }, { default: () => '已过期' })
   }
   if (info.ssl_chain_valid === false) {
     return h(NTag, { type: 'error', size: 'small', title: info.ssl_chain_error || '证书链校验失败' }, { default: () => '证书链异常' })
+  }
+  if (info.ssl_not_after === null) {
+    return h(NTag, { type: 'default', size: 'small' }, { default: () => '未检测' })
   }
   if (info.days_remaining !== null && info.days_remaining <= 30) {
     return h(NTag, { type: 'warning', size: 'small' }, { default: () => '即将过期' })

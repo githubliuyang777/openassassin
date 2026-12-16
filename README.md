@@ -122,7 +122,7 @@ openassassin/
 │   │   ├── api/                    # REST 路由
 │   │   ├── services/               # 业务逻辑 + 沙箱 + 加密 + 邮件
 │   │   └── middleware/             # JWT Bearer 鉴权
-│   ├── tests/                      # pytest 测试 (389 用例)
+│   ├── tests/                      # pytest 测试 (395 用例)
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/

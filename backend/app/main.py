@@ -66,7 +66,7 @@ def _migrate_domains_table():
         ("ssl_chain_error", "VARCHAR(512) DEFAULT ''"),
         ("ssl_chain_certs", "INTEGER DEFAULT 0"),
         ("ssl_chain_info", "TEXT DEFAULT '[]'"),
-        ("last_alerted_at", "DATETIME"),
+        ("last_alerted_at", "DATETIME DEFAULT NULL"),
         ("last_alerted_kind", "VARCHAR(16) DEFAULT ''"),
         ("alert_enabled", "BOOLEAN DEFAULT 1"),
         ("last_checked_at", "DATETIME"),

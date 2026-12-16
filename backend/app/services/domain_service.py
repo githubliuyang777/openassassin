@@ -40,6 +40,8 @@ def _parse_domain_entry(entry: str) -> tuple[str, int] | None:
 
 _TLS_TIMEOUT = 10
 _MAX_CHAIN_CERTS = 10
+# Python 3.13+ exposes the raw server-sent chain; older versions only give the leaf
+_HAS_CHAIN_API = hasattr(ssl.SSLSocket, "get_unverified_chain")
 
 # OpenSSL X509_V_ERR codes (not exposed as constants in Python's ssl module)
 _VERIFY_CERT_NOT_YET_VALID = 9
@@ -56,7 +58,12 @@ def _short(value, limit: int = 512) -> str:
 
 def _tls_context(strict: bool) -> ssl.SSLContext:
     if strict:
-        return ssl.create_default_context()
+        ctx = ssl.create_default_context()
+        # 保持系统 CA 信任链 + 主机名校验，关闭 Python 3.13 默认的 RFC5280 额外严格扩展检查，避免旧证书误报
+        strict_flag = getattr(ssl, "VERIFY_X509_STRICT", 0)
+        if strict_flag:
+            ctx.verify_flags &= ~strict_flag
+        return ctx
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
@@ -116,6 +123,7 @@ def _verify_error_message(
     verify_code: int | None,
     verify_message: str,
     duplicate: bool,
+    chain_known: bool = True,
 ) -> str:
     leaf_subject = leaf_cert.subject.rfc4514_string()
     leaf_issuer = leaf_cert.issuer.rfc4514_string()
@@ -136,13 +144,16 @@ def _verify_error_message(
             if der != leaf_der and (info := _cert_summary(der))
         }
         if verify_code in _VERIFY_ISSUER and leaf_issuer not in intermediate_subjects:
-            message = f"证书链不完整：缺少中间证书（服务端下发 {len(chain)} 张证书）"
+            if chain_known:
+                message = f"证书链不完整：缺少中间证书或根证书不受信任（服务端下发 {len(chain)} 张证书）"
+            else:
+                message = "证书链不完整：缺少中间证书或根证书不受信任"
         else:
             message = "证书链不可信：根证书或中间证书不受系统信任"
     else:
         message = f"证书链校验失败：{raw}"
 
-    if duplicate:
+    if duplicate and chain_known:
         message = f"服务端重复下发叶子证书（共 {len(chain)} 张证书）；{message}"
     return _short(message, 512)
 
@@ -212,18 +223,14 @@ def probe_domain_cert(domain: str, port: int = 443) -> dict:
     if verify_exc is not None:
         try:
             chain, leaf_der = _fetch_chain(domain, port, strict=False)
-        except Exception:
+        except Exception as exc:
             code = getattr(verify_exc, "verify_code", None)
             raw = getattr(verify_exc, "verify_message", "") or str(verify_exc)
-            result = _probe_failed(checked_at, "")
-            result.update({
-                "ok": True,
-                "ssl_probe_ok": True,
-                "ssl_chain_valid": False,
-                "ssl_chain_error": _classify_verify_only(code, raw),
-                "ssl_expired": code == _VERIFY_CERT_EXPIRED,
-            })
-            return result
+            message = _short(
+                f"{_classify_verify_only(code, raw)}；{_probe_error(exc)}",
+                512,
+            )
+            return _probe_failed(checked_at, message)
 
     parsed = _parse_leaf(leaf_der)
     if parsed is None:
@@ -239,7 +246,9 @@ def probe_domain_cert(domain: str, port: int = 443) -> dict:
         chain_valid = False
         code = getattr(verify_exc, "verify_code", None)
         raw = getattr(verify_exc, "verify_message", "") or str(verify_exc)
-        chain_error = _verify_error_message(leaf_der, leaf_cert, chain, code, raw, duplicate)
+        chain_error = _verify_error_message(
+            leaf_der, leaf_cert, chain, code, raw, duplicate, chain_known=_HAS_CHAIN_API,
+        )
     elif duplicate:
         chain_valid = False
         chain_error = _short(f"服务端重复下发叶子证书（共 {len(chain)} 张证书）", 512)
@@ -284,9 +293,9 @@ def apply_cert_probe(dom: Domain, info: dict) -> None:
     dom.ssl_chain_certs = int(info.get("ssl_chain_certs") or 0)
     chain_info = info.get("ssl_chain_info") or []
     if isinstance(chain_info, str):
-        dom.ssl_chain_info = chain_info[:4000]
+        dom.ssl_chain_info = chain_info
     else:
-        dom.ssl_chain_info = json.dumps(chain_info, ensure_ascii=False)[:4000]
+        dom.ssl_chain_info = json.dumps(chain_info, ensure_ascii=False)
     dom.last_checked_at = info.get("last_checked_at")
 
 
