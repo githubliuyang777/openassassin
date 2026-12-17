@@ -174,6 +174,41 @@ class TestClients:
         assert captured["versionEnd"] == "1.24.0"
         assert captured["versionEndType"] == "including"
 
+    def test_nvd_request_params_jenkins_edition(self, monkeypatch):
+        captured = {}
+
+        def fake_get(url, params, headers, timeout):
+            captured.update(params)
+            return _FakeResponse({"totalResults": 0, "vulnerabilities": []})
+
+        monkeypatch.setattr(vulnerability_service.httpx, "get", fake_get)
+        vulnerability_service._fetch_nvd("jenkins", "jenkins", "2.580.3", "lts")
+        assert captured["virtualMatchString"] == "cpe:2.3:a:jenkins:jenkins:*:*:*:*:lts:*:*:*"
+
+    def test_jenkins_fetch_uses_normalized_version_and_edition(self, monkeypatch):
+        captured = {}
+
+        def fake_fetch(vendor, product, version, edition=None):
+            captured.update({"version": version, "edition": edition})
+            return []
+
+        monkeypatch.setattr(vulnerability_service, "_fetch_nvd", fake_fetch)
+        entry = vulnerability_service.VULN_CATALOG["jenkins"]
+        vulnerability_service._fetch_findings(entry, "jenkins", "", "2.580.3-lts")
+        assert captured == {"version": "2.580.3", "edition": "lts"}
+
+    def test_jenkins_version_channel_inference(self):
+        cases = {
+            "2.580.3-lts": ("2.580.3", "lts"),
+            "2.580.3": ("2.580.3", "lts"),
+            "2.580.1-lts-jdk21": ("2.580.1", "lts"),
+            "2.595": ("2.595", "-"),
+            "2.595-1": ("2.595", "-"),
+            "2.587-weekly": ("2.587", "-"),
+        }
+        for raw, expected in cases.items():
+            assert vulnerability_service._jenkins_version(raw) == expected
+
 
 class TestParsers:
     def test_osv_dedupe_and_severity(self):
@@ -243,6 +278,48 @@ class TestParsers:
     def test_nvd_skips_rejected(self):
         items = [{"cve": {"id": "CVE-2024-0003", "vulnStatus": "Rejected"}}]
         assert vulnerability_service._parse_nvd_vulns(items, "php", "php", "8.1.0") == []
+
+    def test_nvd_jenkins_edition_filtering(self):
+        items = [{
+            "cve": {
+                "id": "CVE-2026-117612",
+                "vulnStatus": "Modified",
+                "descriptions": [{"lang": "en", "value": "Jenkins vulnerability"}],
+                "metrics": {
+                    "cvssMetricV31": [{"cvssData": {"baseScore": 8.8, "baseSeverity": "HIGH"}}],
+                },
+                "configurations": [{
+                    "nodes": [{
+                        "cpeMatch": [
+                            {
+                                "vulnerable": True,
+                                "criteria": "cpe:2.3:a:jenkins:jenkins:*:*:*:*:lts:*:*:*",
+                                "versionEndExcluding": "2.580.2",
+                            },
+                            {
+                                "vulnerable": True,
+                                "criteria": "cpe:2.3:a:jenkins:jenkins:*:*:*:*:-:*:*:*",
+                                "versionEndExcluding": "2.588",
+                            },
+                        ],
+                    }],
+                }],
+                "published": "2026-10-28T00:00:00.000",
+            },
+        }]
+
+        lts_affected = vulnerability_service._parse_nvd_vulns(items, "jenkins", "jenkins", "2.580.1", "lts")
+        assert len(lts_affected) == 1
+        assert lts_affected[0]["fixed_version"] == "2.580.2"
+
+        assert vulnerability_service._parse_nvd_vulns(items, "jenkins", "jenkins", "2.580.2", "lts") == []
+        assert vulnerability_service._parse_nvd_vulns(items, "jenkins", "jenkins", "2.580.3", "lts") == []
+
+        weekly_affected = vulnerability_service._parse_nvd_vulns(items, "jenkins", "jenkins", "2.587", "-")
+        assert len(weekly_affected) == 1
+        assert weekly_affected[0]["fixed_version"] == "2.588"
+
+        assert vulnerability_service._parse_nvd_vulns(items, "jenkins", "jenkins", "2.588", "-") == []
 
 
 class TestSync:
