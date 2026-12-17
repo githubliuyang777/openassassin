@@ -9,10 +9,18 @@ export const useAuthStore = defineStore('auth', () => {
 
   const isLoggedIn = computed(() => !!token.value)
 
+  function clearSession() {
+    token.value = ''
+    user.value = null
+    mfaToken.value = ''
+    localStorage.removeItem('token')
+  }
+
   async function login(username: string, password: string) {
     const res = await api.post('/auth/login', { username, password })
     const data = res.data as any
     if (data.mfa_token) {
+      clearSession()
       mfaToken.value = data.mfa_token
       return { mfa_required: true }
     }
@@ -44,10 +52,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function logout() {
     try { await api.post('/auth/logout') } catch (_e) {}
-    token.value = ''
-    user.value = null
-    mfaToken.value = ''
-    localStorage.removeItem('token')
+    clearSession()
   }
 
   async function changePassword(oldPassword: string, newPassword: string) {
@@ -90,7 +95,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   return {
     token, user, isLoggedIn,
-    login, verifyMfa, verifyRecoveryCode, logout, changePassword,
+    login, verifyMfa, verifyRecoveryCode, logout, clearSession, changePassword,
     initMfaSetup, verifyMfaSetupEmail, confirmMfaSetup, disableMfa,
     fetchMfaStatus, fetchMe,
   }

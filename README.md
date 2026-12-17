@@ -131,7 +131,7 @@ openassassin/
 │   │   ├── api/                    # Axios client + 模块 API
 │   │   ├── views/                  # 页面组件 (19 个)
 │   │   ├── layouts/                # MainLayout (侧边栏 + 顶栏)
-│   │   └── __tests__/              # vitest 测试 (42 用例)
+│   │   └── __tests__/              # vitest 测试 (48 用例)
 │   └── package.json
 ├── tests/
 │   └── smoke.sh                    # curl 冒烟测试
