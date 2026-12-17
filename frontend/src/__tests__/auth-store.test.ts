@@ -71,6 +71,33 @@ describe('Auth Store', () => {
     expect(store.user).toBeNull()
   })
 
+  it('logout clears state even when logout API fails', async () => {
+    const store = useAuthStore()
+    store.token = 'some-token'
+    store.user = { id: 1, username: 'admin', role: 'admin', email: '' }
+    localStorage.setItem('token', 'some-token')
+    ;(api.post as any).mockRejectedValue(new Error('401'))
+
+    await store.logout()
+
+    expect(store.token).toBe('')
+    expect(store.user).toBeNull()
+    expect(localStorage.getItem('token')).toBeNull()
+  })
+
+  it('login requiring MFA clears stale access token', async () => {
+    const store = useAuthStore()
+    store.token = 'stale-token'
+    localStorage.setItem('token', 'stale-token')
+    ;(api.post as any).mockResolvedValue({ data: { mfa_token: 'mfa-token' } })
+
+    const result = await store.login('admin', 'admin')
+
+    expect(result.mfa_required).toBe(true)
+    expect(store.token).toBe('')
+    expect(localStorage.getItem('token')).toBeNull()
+  })
+
   it('changePassword calls API and logs out', async () => {
     const store = useAuthStore()
     store.token = 'some-token'
