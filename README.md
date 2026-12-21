@@ -237,8 +237,8 @@ cd backend && pytest tests/ -v
 # 前端测试
 cd frontend && npm run test
 
-# Host Agent 构建
-cd host-agent && go mod tidy && go build ./...
+# Host Agent 构建与测试
+cd host-agent && go mod tidy && go build ./... && go test ./...
 
 # 冒烟测试 (Docker Compose 启动后)
 bash tests/smoke.sh

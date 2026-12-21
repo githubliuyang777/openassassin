@@ -73,6 +73,7 @@ jobs:
         run: |
           go mod tidy
           go build ./...
+          go test ./...
 
   build-and-smoke:
     runs-on: ubuntu-latest
