@@ -40,9 +40,10 @@ type EventCollector struct {
 // NewEventCollector creates a new event collector
 func NewEventCollector() *EventCollector {
 	ec := &EventCollector{
-		maxEvents:    100,
-		dedupWindow:  5 * time.Minute,
-		recentTitles: make(map[string]time.Time),
+		lastOOMCount:  readOOMKillCount(),
+		maxEvents:     100,
+		dedupWindow:   5 * time.Minute,
+		recentTitles:  make(map[string]time.Time),
 	}
 	// Check Docker availability
 	cli, err := client.NewClientWithOpts(client.WithAPIVersionNegotiation())
@@ -76,8 +77,8 @@ func (ec *EventCollector) CollectOOM() {
 		Severity:  "critical",
 		Source:    "kernel",
 		Title:     "OOM Kill detected",
-		Detail:    "Out of memory killer invoked " + strconv.FormatUint(delta, 1) + " time(s)",
-		Labels:    map[string]string{"count": strconv.FormatUint(delta, 1)},
+		Detail:    "Out of memory killer invoked " + strconv.FormatUint(delta, 10) + " time(s)",
+		Labels:    map[string]string{"count": strconv.FormatUint(delta, 10)},
 	}
 	ec.pushEvent(evt)
 }
@@ -236,8 +237,11 @@ func (ec *EventCollector) pushEvent(evt *SystemEvent) {
 	log.Printf("EVENT: [%s] %s %s", evt.Severity, evt.Category, evt.Title)
 }
 
-// readOOMKillCount reads oom_kill count from /proc/vmstat
-func readOOMKillCount() uint64 {
+// readOOMKillCount reads oom_kill count from /proc/vmstat.
+// It is a variable so tests can stub the host counter.
+var readOOMKillCount = readOOMKillCountFromProc
+
+func readOOMKillCountFromProc() uint64 {
 	f, err := os.Open("/proc/vmstat")
 	if err != nil {
 		return 0
