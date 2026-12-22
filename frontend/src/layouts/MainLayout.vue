@@ -83,6 +83,7 @@ import {
 import AlertBanner from '@/components/AlertBanner.vue'
 import { fetchAlertSummary } from '@/api/alerts'
 import type { AlertItem } from '@/api/alerts'
+import { checkNewPassword } from '@/utils/validation'
 
 const router = useRouter()
 const route = useRoute()
@@ -113,15 +114,20 @@ const validateConfirm = (_rule: any, value: string) => {
   return true
 }
 
+const validateNewPassword = (_rule: any, value: string) => {
+  const msg = checkNewPassword(value)
+  return msg ? new Error(msg) : true
+}
+
 const pwdRules = {
-  oldPassword: [{ required: true, message: '请输入旧密码' }],
+  oldPassword: [{ required: true, message: '请输入旧密码', trigger: ['input', 'blur'] }],
   newPassword: [
-    { required: true, message: '请输入新密码' },
-    { min: 6, message: '密码至少6位', trigger: 'blur' },
+    { required: true, message: '请输入新密码', trigger: ['input', 'blur'] },
+    { validator: validateNewPassword, trigger: ['input', 'blur'] },
   ],
   confirmPassword: [
-    { required: true, message: '请确认新密码' },
-    { validator: validateConfirm, trigger: 'blur' },
+    { required: true, message: '请确认新密码', trigger: ['input', 'blur'] },
+    { validator: validateConfirm, trigger: ['input', 'blur'] },
   ],
 }
 

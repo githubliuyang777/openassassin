@@ -73,6 +73,7 @@ import {
 import { useAuthStore } from '@/stores/auth'
 import { api } from '@/api/client'
 import { fetchVersion } from '@/api/system'
+import { checkEmail, trimmed } from '@/utils/validation'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -93,7 +94,14 @@ const disabling = ref(false)
 const form = ref({ email: '' })
 const rules = {
   email: [
-    { type: 'email' as const, message: '请输入有效的邮箱地址', trigger: 'blur' },
+    { required: true, message: '请输入邮箱地址', trigger: ['input', 'blur'] },
+    {
+      validator: (_rule: unknown, value: string) => {
+        const msg = checkEmail(value, 128, '邮箱地址')
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
   ],
 }
 
@@ -123,7 +131,7 @@ async function handleSave() {
   if (!valid) return
   saving.value = true
   try {
-    await api.put('/auth/me/email', { email: form.value.email })
+    await api.put('/auth/me/email', { email: trimmed(form.value.email) })
     await auth.fetchMe()
     user.value = auth.user
     message.success('邮箱更新成功')

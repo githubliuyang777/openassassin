@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from datetime import datetime, timezone
 
 import whois
@@ -9,9 +8,7 @@ from sqlalchemy.orm import Session
 from app.models.domain_whois import DomainWhois
 from app.services import batch_service
 
-_DOMAIN_RE = re.compile(
-    r"^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$"
-)
+from app.schemas.validators import clean_domain
 
 
 def _lookup_whois(domain: str) -> dict | None:
@@ -43,18 +40,25 @@ def _to_naive(dt) -> datetime | None:
 
 
 def _parse_domain_entry(entry: str) -> str | None:
+    if not isinstance(entry, str):
+        return None
     domain = entry.strip()
     if not domain:
         return None
     if ":" in domain:
-        domain = domain.rsplit(":", 1)[0].strip()
-    if not _DOMAIN_RE.match(domain):
+        domain, port_part = domain.rsplit(":", 1)
+        domain = domain.strip()
+        port_part = port_part.strip()
+        if not port_part.isdigit() or not 1 <= int(port_part) <= 65535:
+            return None
+    try:
+        return clean_domain(domain, label="域名", max_length=256)
+    except ValueError:
         return None
-    return domain.lower()
 
 
 def add_domain(db: Session, domain: str) -> DomainWhois:
-    dom = DomainWhois(domain=domain.lower())
+    dom = DomainWhois(domain=domain.strip().lower())
     db.add(dom)
     db.flush()
     _update_whois(db, dom)

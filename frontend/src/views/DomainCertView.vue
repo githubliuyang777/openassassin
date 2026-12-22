@@ -53,7 +53,7 @@
 
     <!-- Add Domain Modal -->
     <n-modal v-model:show="showAddModal" preset="card" title="添加域名" style="width: 420px">
-      <n-form :model="addForm" :rules="addRules" label-placement="top">
+      <n-form ref="addFormRef" :model="addForm" :rules="addRules" label-placement="top">
         <n-form-item path="domain" label="域名">
           <n-input v-model:value="addForm.domain" placeholder="example.com" />
         </n-form-item>
@@ -315,6 +315,7 @@ import type { BaotaPanel, BaotaPanelUpdate, BaotaDockerSite, BaotaTestResult } f
 import type { CertProvider } from '@/api/cert-providers'
 import type { NotificationGroup } from '@/api/notification-groups'
 import type { DataTableColumn } from 'naive-ui'
+import { checkDomain, checkDomainEntry, checkName, checkPanelUrl, checkTokenValue, trimmed } from '@/utils/validation'
 
 const message = useMessage()
 const dialog = useDialog()
@@ -331,9 +332,29 @@ const providers = ref<CertProvider[]>([])
 
 const showAddModal = ref(false)
 const addForm = ref({ domain: '', port: 443 })
+const addFormRef = ref()
 const addRules = {
-  domain: [{ required: true, message: '请输入域名' }],
-  port: [{ required: true, type: 'number' as const, message: '请输入端口' }],
+  domain: [
+    { required: true, message: '请输入域名', trigger: ['input', 'blur'] },
+    {
+      validator: (_rule: unknown, value: string) => {
+        const msg = checkDomain(value, '域名')
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
+  ],
+  port: [
+    { required: true, type: 'number' as const, message: '请输入端口', trigger: ['change', 'blur'] },
+    {
+      validator: (_rule: unknown, value: number | null) => {
+        if (value === null || value === undefined) return new Error('请输入端口')
+        if (!Number.isInteger(value) || value < 1 || value > 65535) return new Error('端口必须在 1-65535 之间')
+        return true
+      },
+      trigger: ['change', 'blur'],
+    },
+  ],
 }
 
 const showImportModal = ref(false)
@@ -670,19 +691,17 @@ async function loadDomains(silent = false) {
 }
 
 async function handleAdd() {
-  if (!addForm.value.domain.trim()) {
-    message.warning('请输入域名')
-    return
-  }
+  const valid = await addFormRef.value?.validate().catch(() => false)
+  if (!valid) return
   adding.value = true
   try {
-    await addDomain(addForm.value.domain, addForm.value.port)
+    await addDomain(trimmed(addForm.value.domain).toLowerCase(), addForm.value.port)
     message.success('添加成功')
     showAddModal.value = false
     addForm.value = { domain: '', port: 443 }
     await loadDomains()
   } catch (e: any) {
-    message.error(e.response?.data?.detail || '添加失败')
+    message.error(e.message || e.response?.data?.detail || '添加失败')
   } finally {
     adding.value = false
   }
@@ -692,6 +711,15 @@ async function handleBatchImport() {
   const lines = importText.value.split('\n').map(s => s.trim()).filter(s => s)
   if (!lines.length) {
     message.warning('请输入至少一个域名')
+    return
+  }
+  if (lines.length > 500) {
+    message.warning('单次最多导入 500 个域名')
+    return
+  }
+  const invalidLine = lines.findIndex((line) => checkDomainEntry(line) !== null)
+  if (invalidLine >= 0) {
+    message.warning(`第 ${invalidLine + 1} 个域名格式不正确：${checkDomainEntry(lines[invalidLine])}`)
     return
   }
   importing.value = true
@@ -1021,6 +1049,24 @@ function handleSaveEdit() {
     message.warning('请选择宝塔面板')
     return
   }
+  if (editForm.value.cert_provider === 'baota') {
+    const siteNameError = checkName(editForm.value.site_name || '', '站点名', 256, false)
+    if (siteNameError) { message.warning(siteNameError); return }
+    if (editForm.value.renew_mode === 'auto') {
+      const orderIndex = (editForm.value.order_index || '').trim()
+      if (orderIndex && !/^[A-Za-z0-9._-]{1,64}$/.test(orderIndex)) {
+        message.warning('ACME 订单 ID 格式不正确')
+        return
+      }
+      const sitePath = (editForm.value.site_path || '').trim()
+      const pathError = checkName(sitePath, '站点根目录', 512, false)
+      if (pathError) { message.warning(pathError); return }
+      if (sitePath && !sitePath.startsWith('/')) {
+        message.warning('站点根目录必须以 / 开头')
+        return
+      }
+    }
+  }
   if (editForm.value.cert_provider === 'baota' && editForm.value.renew_mode === 'docker' && !editForm.value.docker_id) {
     message.warning('请选择或填写 Docker 站点')
     return
@@ -1139,30 +1185,33 @@ function openPanelEdit(panel: BaotaPanel) {
 }
 
 async function handleSavePanel() {
-  if (!panelForm.value.name.trim() || !panelForm.value.panel_url.trim()) {
-    message.warning('请填写面板名称和地址')
-    return
-  }
-  if (!editingPanelId.value && !panelForm.value.api_key.trim()) {
-    message.warning('请填写 API 密钥')
-    return
+  const nameError = checkName(panelForm.value.name, '面板名称', 128)
+  if (nameError) { message.warning(nameError); return }
+  const urlError = checkPanelUrl(panelForm.value.panel_url)
+  if (urlError) { message.warning(urlError); return }
+  if (!editingPanelId.value) {
+    const keyError = checkTokenValue(panelForm.value.api_key, 'API 密钥', 256)
+    if (keyError) { message.warning(keyError); return }
+  } else if (panelForm.value.api_key.trim()) {
+    const keyError = checkTokenValue(panelForm.value.api_key, 'API 密钥', 256)
+    if (keyError) { message.warning(keyError); return }
   }
   panelSaving.value = true
   try {
     if (editingPanelId.value) {
       const payload: BaotaPanelUpdate = {
-        name: panelForm.value.name.trim(),
-        panel_url: panelForm.value.panel_url.trim(),
+        name: trimmed(panelForm.value.name),
+        panel_url: trimmed(panelForm.value.panel_url),
         verify_tls: panelForm.value.verify_tls,
         enabled: panelForm.value.enabled,
       }
-      if (panelForm.value.api_key.trim()) payload.api_key = panelForm.value.api_key.trim()
+      if (panelForm.value.api_key.trim()) payload.api_key = trimmed(panelForm.value.api_key)
       await updateBaotaPanel(editingPanelId.value, payload)
     } else {
       await createBaotaPanel({
-        name: panelForm.value.name.trim(),
-        panel_url: panelForm.value.panel_url.trim(),
-        api_key: panelForm.value.api_key.trim(),
+        name: trimmed(panelForm.value.name),
+        panel_url: trimmed(panelForm.value.panel_url),
+        api_key: trimmed(panelForm.value.api_key),
         verify_tls: panelForm.value.verify_tls,
         enabled: panelForm.value.enabled,
       })

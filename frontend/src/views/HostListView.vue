@@ -123,6 +123,7 @@ import { AddOutline, PlayOutline, CloudOutline } from '@vicons/ionicons5'
 import { fetchHosts, createHost, updateHost, deleteHost, importFromEc2, regenerateAgentToken, batchDeleteHosts } from '@/api/hosts'
 import BatchDeleteButton from '@/components/BatchDeleteButton.vue'
 import { fetchCredentials, getTypeLabel } from '@/api/credentials'
+import { checkHost, checkName, checkText, checkUsername, trimmed } from '@/utils/validation'
 import { fetchInstances, fetchRegions, type Ec2Instance } from '@/api/aws'
 import type { Host, HostCreate, HostUpdate } from '@/api/hosts'
 import type { Credential } from '@/api/credentials'
@@ -148,9 +149,55 @@ const createFormRef = ref()
 const editFormRef = ref()
 
 const formRules = {
-  name: [{ required: true, message: '请输入名称' }],
-  hostname: [{ required: true, message: '请输入主机地址' }],
-  username: [{ required: true, message: '请输入用户名' }],
+  name: [
+    { required: true, message: '请输入名称', trigger: ['input', 'blur'] },
+    {
+      validator: (_rule: unknown, value: string) => {
+        const msg = checkName(value, '名称', 128)
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
+  ],
+  hostname: [
+    { required: true, message: '请输入主机地址', trigger: ['input', 'blur'] },
+    {
+      validator: (_rule: unknown, value: string) => {
+        const msg = checkHost(value, '主机地址')
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
+  ],
+  username: [
+    { required: true, message: '请输入用户名', trigger: ['input', 'blur'] },
+    {
+      validator: (_rule: unknown, value: string) => {
+        const msg = checkUsername(value)
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
+  ],
+  description: [
+    {
+      validator: (_rule: unknown, value: string) => {
+        const msg = checkText(value || '', '描述', 512)
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
+  ],
+  port: [
+    {
+      validator: (_rule: unknown, value: number | null) => {
+        if (value === null || value === undefined) return new Error('请输入 SSH 端口')
+        if (!Number.isInteger(value) || value < 1 || value > 65535) return new Error('端口必须在 1-65535 之间')
+        return true
+      },
+      trigger: ['change', 'blur'],
+    },
+  ],
 }
 
 // EC2 state
@@ -260,10 +307,17 @@ async function loadAwsRegions() { try { ec2RegionOptions.value = ((await fetchRe
 async function handleCreate() {
   if (!await createFormRef.value?.validate().catch(() => false)) return
   saving.value = true
+  const payload = {
+    ...createForm.value,
+    name: trimmed(createForm.value.name),
+    hostname: trimmed(createForm.value.hostname),
+    username: trimmed(createForm.value.username),
+    description: trimmed(createForm.value.description),
+  }
   try {
-    if (createForm.value.aws_instance_id) {
-      await importFromEc2({ aws_credential_id: createForm.value.aws_credential_id!, aws_region: createForm.value.aws_region!, aws_instance_id: createForm.value.aws_instance_id, name: createForm.value.name, username: createForm.value.username, port: createForm.value.port, credential_id: createForm.value.credential_id, description: createForm.value.description })
-    } else { await createHost(createForm.value) }
+    if (payload.aws_instance_id) {
+      await importFromEc2({ aws_credential_id: payload.aws_credential_id!, aws_region: payload.aws_region!, aws_instance_id: payload.aws_instance_id, name: payload.name, username: payload.username, port: payload.port, credential_id: payload.credential_id, description: payload.description })
+    } else { await createHost(payload) }
     message.success('创建成功'); showCreate.value = false
     createForm.value = { name: '', hostname: '', port: 22, username: 'root', credential_id: null, aws_instance_id: null, aws_region: null, aws_credential_id: null, description: '' }
     await loadHosts()
@@ -276,7 +330,14 @@ async function handleUpdate() {
   if (editingId.value === null) return
   if (!await editFormRef.value?.validate().catch(() => false)) return
   saving.value = true
-  try { await updateHost(editingId.value, editForm.value); message.success('更新成功'); showEdit.value = false; editingId.value = null; await loadHosts() } catch (e: any) { message.error(e.message || '更新失败') } finally { saving.value = false }
+  const payload = {
+    ...editForm.value,
+    name: trimmed(editForm.value.name),
+    hostname: trimmed(editForm.value.hostname),
+    username: trimmed(editForm.value.username),
+    description: trimmed(editForm.value.description),
+  }
+  try { await updateHost(editingId.value, payload); message.success('更新成功'); showEdit.value = false; editingId.value = null; await loadHosts() } catch (e: any) { message.error(e.message || '更新失败') } finally { saving.value = false }
 }
 
 // Delete

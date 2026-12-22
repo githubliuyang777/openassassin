@@ -120,7 +120,12 @@ def update_monitor(
     m = site_monitor_service.get_monitor(db, monitor_id)
     if not m:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="监控不存在")
-    return site_monitor_service.update_monitor(db, m, data)
+    try:
+        return site_monitor_service.update_monitor(db, m, data)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        )
 
 
 @router.delete("/{monitor_id}", status_code=status.HTTP_204_NO_CONTENT)

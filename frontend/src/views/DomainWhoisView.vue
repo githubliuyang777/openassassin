@@ -93,6 +93,7 @@ import { fetchGroups } from '@/api/notification-groups'
 import type { NotificationGroup } from '@/api/notification-groups'
 import type { DomainWhoisInfo } from '@/api/domain-whois'
 import type { DataTableColumn } from 'naive-ui'
+import { checkDomain, checkDomainEntry, trimmed } from '@/utils/validation'
 
 const message = useMessage()
 const dialog = useDialog()
@@ -106,7 +107,18 @@ const importing = ref(false)
 const showAddModal = ref(false)
 const addForm = ref({ domain: '' })
 const addFormRef = ref()
-const addRules = { domain: [{ required: true, message: '请输入域名' }] }
+const addRules = {
+  domain: [
+    { required: true, message: '请输入域名', trigger: ['input', 'blur'] },
+    {
+      validator: (_rule: unknown, value: string) => {
+        const msg = checkDomain(value, '域名')
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
+  ],
+}
 
 const showImportModal = ref(false)
 const importText = ref('')
@@ -190,13 +202,13 @@ async function handleAdd() {
   if (!valid) return
   adding.value = true
   try {
-    await addWhoisDomain(addForm.value.domain)
+    await addWhoisDomain(trimmed(addForm.value.domain).toLowerCase())
     message.success('添加成功')
     showAddModal.value = false
     addForm.value.domain = ''
     await loadDomains()
   } catch (e: any) {
-    message.error(e.response?.data?.detail || '添加失败')
+    message.error(e.message || e.response?.data?.detail || '添加失败')
   } finally {
     adding.value = false
   }
@@ -208,6 +220,11 @@ async function handleBatchImport() {
     message.warning('请输入至少一个域名')
     return
   }
+  const invalidLine = lines.findIndex((line) => checkDomainEntry(line) !== null)
+  if (invalidLine >= 0) {
+    message.warning(`第 ${invalidLine + 1} 个域名格式不正确：${checkDomainEntry(lines[invalidLine])}`)
+    return
+  }
   importing.value = true
   try {
     const resp = await batchImportWhoisDomains(lines)
@@ -217,7 +234,7 @@ async function handleBatchImport() {
     importText.value = ''
     domains.value = resp.data.domains
   } catch (e: any) {
-    message.error(e.response?.data?.detail || '导入失败')
+    message.error(e.message || e.response?.data?.detail || '导入失败')
   } finally {
     importing.value = false
   }

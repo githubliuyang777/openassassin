@@ -1,6 +1,5 @@
 import json
 import logging
-import re
 from datetime import datetime, timezone
 from urllib.request import Request, urlopen
 
@@ -9,11 +8,11 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import SessionLocal
 from app.models.subscription import Subscription, SubscriptionAlert
+from app.schemas.validators import parse_repo_url
 from app.services import batch_service
 
 logger = logging.getLogger(__name__)
 
-_GITHUB_URL_RE = re.compile(r"https?://github\.com/([^/]+)/([^/]+)/?")
 
 
 def list_subscriptions(db: Session) -> list[dict]:
@@ -41,8 +40,21 @@ def get_subscription(db: Session, sub_id: int) -> Subscription | None:
     return db.query(Subscription).filter(Subscription.id == sub_id).first()
 
 
+def _with_repo_parts(values: dict) -> dict:
+    if values.get("repo_url"):
+        url, owner, name = parse_repo_url(values["repo_url"])
+        values.update({
+            "repo_url": url,
+            "repo_platform": "github",
+            "repo_owner": owner,
+            "repo_name": name,
+        })
+    return values
+
+
 def create_subscription(db: Session, data) -> Subscription:
-    sub = Subscription(**data.model_dump())
+    values = _with_repo_parts(data.model_dump())
+    sub = Subscription(**values)
     db.add(sub)
     db.commit()
     db.refresh(sub)
@@ -50,7 +62,8 @@ def create_subscription(db: Session, data) -> Subscription:
 
 
 def update_subscription(db: Session, sub: Subscription, data) -> Subscription:
-    for field, value in data.model_dump(exclude_unset=True).items():
+    values = _with_repo_parts(data.model_dump(exclude_unset=True))
+    for field, value in values.items():
         setattr(sub, field, value)
     db.commit()
     db.refresh(sub)
@@ -94,10 +107,10 @@ def mark_alert_read(db: Session, alert_id: int) -> None:
 
 
 def lookup_repo(repo_url: str) -> dict:
-    m = _GITHUB_URL_RE.match(repo_url.strip())
-    if not m:
+    try:
+        _, owner, name = parse_repo_url(repo_url)
+    except ValueError:
         return {"repo_owner": "", "repo_name": "", "repo_platform": "", "description": "", "latest_version": ""}
-    owner, name = m.group(1), m.group(2).rstrip(".git")
     description = ""
     latest_version = ""
     try:

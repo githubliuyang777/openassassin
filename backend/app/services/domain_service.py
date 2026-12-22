@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 import ssl
 import socket
 from datetime import datetime, timezone
@@ -13,29 +12,32 @@ from sqlalchemy.orm import Session
 from app.models.domain import Domain
 from app.services import batch_service, cert_provider_service
 
-_DOMAIN_RE = re.compile(
-    r"^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$"
-)
+from app.schemas.validators import clean_domain
 
 
 def _parse_domain_entry(entry: str) -> tuple[str, int] | None:
     """Parse a domain entry like 'example.com' or 'example.com:8443'."""
+    if not isinstance(entry, str):
+        return None
     entry = entry.strip()
     if not entry:
         return None
+    port = 443
     if ":" in entry:
         parts = entry.rsplit(":", 1)
         domain = parts[0].strip()
-        try:
-            port = int(parts[1].strip())
-        except ValueError:
+        port_part = parts[1].strip()
+        if not port_part.isdigit():
+            return None
+        port = int(port_part)
+        if not 1 <= port <= 65535:
             return None
     else:
         domain = entry
-        port = 443
-    if not _DOMAIN_RE.match(domain):
+    try:
+        return clean_domain(domain, label="域名", max_length=256), port
+    except ValueError:
         return None
-    return domain, port
 
 
 _TLS_TIMEOUT = 10
@@ -301,7 +303,7 @@ def apply_cert_probe(dom: Domain, info: dict) -> None:
 
 def add_domain(db: Session, domain: str, port: int = 443) -> Domain:
     """Add a single domain and immediately check its certificate."""
-    dom = Domain(domain=domain.lower(), port=port)
+    dom = Domain(domain=domain.strip().lower(), port=port)
     db.add(dom)
     db.flush()
     _update_cert(db, dom)

@@ -49,7 +49,12 @@ def update_recipient(
     r = notification_service.get_recipient(db, recipient_id)
     if not r:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="通知对象不存在")
-    return notification_service.update_recipient(db, r, data)
+    try:
+        return notification_service.update_recipient(db, r, data)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        )
 
 
 @router.delete("/{recipient_id}", status_code=status.HTTP_204_NO_CONTENT)

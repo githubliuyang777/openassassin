@@ -1,14 +1,22 @@
 from datetime import datetime
-from pydantic import BaseModel, Field
+
+from pydantic import BaseModel, Field, field_validator
+
+from app.schemas.validators import clean_domain, clean_token
 
 
 class DomainCreate(BaseModel):
     domain: str
-    port: int = 443
+    port: int = Field(default=443, ge=1, le=65535)
+
+    @field_validator("domain")
+    @classmethod
+    def _domain(cls, value: str) -> str:
+        return clean_domain(value, label="域名", max_length=256)
 
 
 class DomainBatchImport(BaseModel):
-    domains: list[str]
+    domains: list[str] = Field(min_length=1, max_length=500)
 
 
 class DomainUpdate(BaseModel):
@@ -18,6 +26,13 @@ class DomainUpdate(BaseModel):
     cert_provider: str | None = None
     cert_provider_config: dict | None = None
     cert_auto_renew: bool | None = None
+
+    @field_validator("cert_provider")
+    @classmethod
+    def _cert_provider(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return clean_token(value, label="证书维护平台", max_length=32, required=False).lower()
 
 
 class DomainResponse(BaseModel):

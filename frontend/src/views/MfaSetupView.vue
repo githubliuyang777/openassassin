@@ -72,6 +72,7 @@ import {
   NCard, NSteps, NStep, NAlert, NInput, NButton, NCheckbox, useMessage,
 } from 'naive-ui'
 import QRCode from 'qrcode'
+import { checkDigits6, trimmed } from '@/utils/validation'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -104,13 +105,14 @@ async function sendEmail() {
 }
 
 async function verifyEmail() {
-  if (emailCode.value.length !== 6) {
-    message.warning('请输入6位验证码')
+  const codeError = checkDigits6(emailCode.value, '邮箱验证码')
+  if (codeError) {
+    message.warning(codeError)
     return
   }
   verifying.value = true
   try {
-    const result = await auth.verifyMfaSetupEmail(emailCode.value)
+    const result = await auth.verifyMfaSetupEmail(trimmed(emailCode.value))
     setupToken.value = result.setup_token
     // Extract secret from URI
     const url = new URL(result.provisioning_uri)
@@ -129,13 +131,14 @@ async function verifyEmail() {
 }
 
 async function confirmSetup() {
-  if (confirmCode.value.length !== 6) {
-    message.warning('请输入6位验证码')
+  const codeError = checkDigits6(confirmCode.value, '动态验证码')
+  if (codeError) {
+    message.warning(codeError)
     return
   }
   confirming.value = true
   try {
-    const result = await auth.confirmMfaSetup(setupToken.value, confirmCode.value)
+    const result = await auth.confirmMfaSetup(setupToken.value, trimmed(confirmCode.value))
     backupCodes.value = result.backup_codes
     currentStep.value = 2
   } catch (e: any) {

@@ -80,6 +80,7 @@ import {
 } from '@/api/notepads'
 import BatchDeleteButton from '@/components/BatchDeleteButton.vue'
 import type { Notepad } from '@/api/notepads'
+import { checkMultiline, checkName, trimmed } from '@/utils/validation'
 
 const message = useMessage()
 const dialog = useDialog()
@@ -184,22 +185,30 @@ function openEdit(row: Notepad) {
 }
 
 async function handleSave() {
-  if (!title.value.trim()) {
-    message.warning('请输入标题')
+  const titleError = checkName(title.value, '标题', 256)
+  if (titleError) {
+    message.warning(titleError)
+    return
+  }
+  const contentError = checkMultiline(content.value, '内容', 256 * 1024)
+  if (contentError) {
+    message.warning(contentError)
     return
   }
   saving.value = true
+  const payload = { title: trimmed(title.value), content: content.value }
   try {
     if (editingId.value) {
-      await updateNotepad(editingId.value, { title: title.value, content: content.value })
+      await updateNotepad(editingId.value, payload)
       message.success('保存成功')
     } else {
-      await createNotepad({ title: title.value, content: content.value })
+      await createNotepad(payload)
       message.success('创建成功')
     }
     await loadList()
-  } catch (_e) { /* ignore */ }
-  finally { saving.value = false }
+  } catch (e: any) {
+    message.error(e.message || '保存失败')
+  } finally { saving.value = false }
 }
 
 function handleDelete(row: Notepad) {

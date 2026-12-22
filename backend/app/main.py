@@ -4,7 +4,9 @@ import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from app.middleware.audit_middleware import AuditMiddleware
 
 from app.config import settings
@@ -452,6 +454,61 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.add_middleware(AuditMiddleware)
+
+
+def _format_validation_errors(exc: RequestValidationError) -> tuple[str, list[dict]]:
+    errors: list[dict] = []
+    messages: list[str] = []
+    for err in exc.errors():
+        loc = [
+            str(part) for part in err.get("loc", ())
+            if part not in ("body", "query", "path", "header", "cookie")
+        ]
+        field = ".".join(loc) if loc else "请求参数"
+        err_type = str(err.get("type", ""))
+        message = str(err.get("msg") or "")
+        if message.startswith("Value error, "):
+            message = message[len("Value error, "):]
+        if err_type == "missing":
+            message = f"{field}不能为空"
+        elif err_type == "string_type":
+            message = f"{field}必须是字符串"
+        elif err_type in ("int_parsing", "int_type"):
+            message = f"{field}必须是整数"
+        elif err_type in ("float_parsing", "float_type"):
+            message = f"{field}必须是数字"
+        elif err_type == "bool_parsing":
+            message = f"{field}必须是布尔值"
+        elif err_type == "literal_error":
+            message = f"{field}取值不在允许范围内"
+        elif err_type == "string_too_short":
+            message = f"{field}长度不足"
+        elif err_type == "string_too_long":
+            message = f"{field}长度超出限制"
+        elif err_type == "too_short":
+            message = f"{field}至少需要一项"
+        elif err_type == "too_long":
+            message = f"{field}数量超出限制"
+        elif err_type == "json_invalid":
+            message = "请求体不是合法的 JSON"
+        if not message:
+            message = f"{field}格式不正确"
+        errors.append({"field": field, "message": message})
+        if message not in messages:
+            messages.append(message)
+    detail = "；".join(messages) or "请求参数格式不正确"
+    return detail, errors
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(_request, exc: RequestValidationError):
+    detail, errors = _format_validation_errors(exc)
+    # Never echo the submitted input: it may contain passwords or secrets.
+    return JSONResponse(
+        status_code=422,
+        content={"detail": detail, "errors": errors},
+    )
+
 
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(scripts.router, prefix="/api/v1")

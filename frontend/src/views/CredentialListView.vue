@@ -120,6 +120,7 @@ import {
 import BatchDeleteButton from '@/components/BatchDeleteButton.vue'
 import { fetchGroups } from '@/api/notification-groups'
 import type { NotificationGroup } from '@/api/notification-groups'
+import { checkEnvKey, checkName, checkSecretValue, checkText, trimmed } from '@/utils/validation'
 
 const message = useMessage()
 
@@ -149,9 +150,44 @@ const createForm = ref({
 })
 const createFormRef = ref()
 const createRules = {
-  name: [{ required: true, message: '请输入名称' }],
-  key: [{ required: true, message: '请输入环境变量名' }],
-  value: [{ required: true, message: '请输入密钥值' }],
+  name: [
+    { required: true, message: '请输入名称', trigger: ['input', 'blur'] },
+    {
+      validator: (_rule: unknown, value: string) => {
+        const msg = checkName(value, '名称', 128)
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
+  ],
+  key: [
+    { required: true, message: '请输入环境变量名', trigger: ['input', 'blur'] },
+    {
+      validator: (_rule: unknown, value: string) => {
+        const msg = checkEnvKey(value)
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
+  ],
+  value: [
+    {
+      validator: (_rule: unknown, value: string) => {
+        const msg = checkSecretValue(value)
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['blur'],
+    },
+  ],
+  description: [
+    {
+      validator: (_rule: unknown, value: string) => {
+        const msg = checkText(value, '描述', 512)
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
+  ],
 }
 
 function daysLeft(expiresAt: string | null): number | null {
@@ -275,7 +311,12 @@ async function handleCreate() {
   if (!valid) return
   saving.value = true
   try {
-    const payload: any = { ...createForm.value }
+    const payload: any = {
+      ...createForm.value,
+      name: trimmed(createForm.value.name),
+      key: trimmed(createForm.value.key),
+      description: trimmed(createForm.value.description),
+    }
     if (!payload.expires_at) payload.expires_at = null
     await createCredential(payload)
     message.success('创建成功')

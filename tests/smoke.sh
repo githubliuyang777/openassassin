@@ -116,6 +116,8 @@ fi
 
 # 7d. Bulk delete (batch endpoint + validation)
 if [ -n "$AUTH_HEADER" ]; then
+  check "POST /api/v1/site-monitors — target with space rejected" 422 POST "$BASE/api/v1/site-monitors" \
+    '{"name":"smoke-invalid","target":"https://example.com/a b","monitor_type":"http"}' "$AUTH_HEADER"
   monitor_one=$(curl -s -X POST "$BASE/api/v1/site-monitors" \
     -H "Content-Type: application/json" -H "Authorization: Bearer $TOKEN" \
     -d '{"name":"smoke-batch-1","target":"https://example.com","monitor_type":"http"}' | jq -r '.id')
