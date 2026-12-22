@@ -104,6 +104,7 @@ import type { Subscription, SubscriptionCreate, SubscriptionAlert, RepoLookupRes
 import { fetchGroups } from '@/api/notification-groups'
 import type { NotificationGroup } from '@/api/notification-groups'
 import type { DataTableColumn } from 'naive-ui'
+import { checkName, checkRepoUrl, trimmed } from '@/utils/validation'
 
 const message = useMessage()
 const dialog = useDialog()
@@ -124,8 +125,26 @@ const groupOptions = computed(() =>
 const form = ref<SubscriptionCreate>({ name: '', repo_url: '', repo_platform: 'github', repo_owner: '', repo_name: '', alert_enabled: true, notification_group_id: null })
 const formRef = ref()
 const formRules = {
-  name: [{ required: true, message: '请输入组件名称' }],
-  repo_url: [{ required: true, message: '请输入仓库地址' }],
+  name: [
+    { required: true, message: '请输入组件名称', trigger: ['input', 'blur'] },
+    {
+      validator: (_rule: unknown, value: string) => {
+        const msg = checkName(value, '组件名称', 128)
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
+  ],
+  repo_url: [
+    { required: true, message: '请输入仓库地址', trigger: ['input', 'blur'] },
+    {
+      validator: (_rule: unknown, value: string) => {
+        const msg = checkRepoUrl(value, '仓库地址')
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
+  ],
 }
 
 const lookupResult = ref<RepoLookupResult>({ repo_owner: '', repo_name: '', repo_platform: '', description: '', latest_version: '' })
@@ -172,8 +191,9 @@ async function loadSubs() {
 }
 
 async function handleLookup() {
-  const url = form.value.repo_url.trim()
-  if (!url.startsWith('https://github.com/')) return
+  const url = trimmed(form.value.repo_url)
+  if (checkRepoUrl(url, '仓库地址')) return
+  form.value.repo_url = url
   try {
     lookupResult.value = (await lookupRepo(url)).data
     form.value.repo_owner = lookupResult.value.repo_owner
@@ -199,18 +219,23 @@ async function handleSave() {
   const valid = await formRef.value?.validate().catch(() => false)
   if (!valid) return
   saving.value = true
+  const payload = {
+    ...form.value,
+    name: trimmed(form.value.name),
+    repo_url: trimmed(form.value.repo_url),
+  }
   try {
     if (editingId.value) {
-      await updateSubscription(editingId.value, form.value)
+      await updateSubscription(editingId.value, payload)
       message.success('更新成功')
     } else {
-      await createSubscription(form.value)
+      await createSubscription(payload)
       message.success('创建成功')
     }
     showForm.value = false
     await loadSubs()
   } catch (e: any) {
-    message.error(e.response?.data?.detail || '操作失败')
+    message.error(e.message || e.response?.data?.detail || '操作失败')
   } finally { saving.value = false }
 }
 

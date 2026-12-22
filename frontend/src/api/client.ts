@@ -30,6 +30,21 @@ const AUTH_401_PATHS = [
   '/auth/logout',
 ]
 
+function detailMessage(detail: unknown): string {
+  if (typeof detail === 'string') return detail.trim()
+  const items = Array.isArray(detail) ? detail : detail && typeof detail === 'object' ? [detail] : []
+  const messages = items
+    .map((item) => {
+      if (typeof item === 'string') return item.trim()
+      if (!item || typeof item !== 'object') return ''
+      const record = item as Record<string, unknown>
+      const raw = record.message ?? record.msg
+      return typeof raw === 'string' ? raw.replace(/^Value error,\s*/, '').trim() : ''
+    })
+    .filter(Boolean)
+  return messages.join('；')
+}
+
 api.interceptors.response.use(
   (res) => res,
   (err) => {
@@ -41,7 +56,10 @@ api.interceptors.response.use(
       auth.clearSession()
       router.push('/login')
     }
-    const msg = err.response?.data?.detail || err.message || '网络错误'
-    return Promise.reject(new Error(msg))
+    const msg = detailMessage(err.response?.data?.detail) || err.message || '网络错误'
+    const wrapped = new Error(msg) as Error & { response?: unknown; status?: number }
+    wrapped.response = err.response
+    wrapped.status = err.response?.status
+    return Promise.reject(wrapped)
   },
 )

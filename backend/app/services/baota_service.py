@@ -4,7 +4,6 @@ import logging
 import math
 import re
 import time
-from urllib.parse import urlparse
 
 import httpx
 from sqlalchemy.orm import Session
@@ -12,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.database import SessionLocal
 from app.models.baota_panel import BaotaPanel
 from app.models.domain import Domain
+from app.schemas.validators import clean_text, clean_url
 from app.services import batch_service, credential_service
 
 
@@ -49,18 +49,19 @@ def _sanitize(value, limit: int = 200) -> str:
 
 
 def _validate_url(value: str) -> str:
-    base = (value or "").strip().rstrip("/")
-    parsed = urlparse(base)
-    if (
-        parsed.scheme not in ("http", "https")
-        or not parsed.netloc
-        or parsed.username
-        or parsed.password
-        or parsed.query
-        or parsed.fragment
-    ):
-        raise BaotaError("宝塔面板地址不合法")
-    return base
+    try:
+        base = clean_url(
+            str(value or ""),
+            label="宝塔面板地址",
+            schemes=("http", "https"),
+            max_length=512,
+            allow_userinfo=False,
+            allow_query=False,
+            allow_fragment=False,
+        )
+    except ValueError as exc:
+        raise BaotaError("宝塔面板地址不合法") from exc
+    return base.rstrip("/")
 
 
 def _panel_ctx(panel: BaotaPanel) -> dict:
@@ -350,9 +351,7 @@ def validate_domain_config(db: Session, config: dict) -> dict:
         raise ValueError("宝塔面板不存在")
     if not panel.enabled:
         raise ValueError("宝塔面板已禁用")
-    site_name = str(config.get("site_name") or "").strip()
-    if len(site_name) > 256:
-        raise ValueError("站点名过长")
+    site_name = clean_text(str(config.get("site_name") or ""), label="站点名", max_length=256)
 
     mode = str(config.get("mode") or "auto").strip().lower()
     if mode not in ("auto", "docker"):
@@ -396,12 +395,9 @@ def validate_domain_config(db: Session, config: dict) -> dict:
         if site_id <= 0:
             raise ValueError("站点 ID 不正确")
 
-    site_path = str(config.get("site_path") or "").strip()
-    if site_path:
-        if not site_path.startswith("/"):
-            raise ValueError("站点根目录必须以 / 开头")
-        if len(site_path) > 512:
-            raise ValueError("站点根目录过长")
+    site_path = clean_text(str(config.get("site_path") or ""), label="站点根目录", max_length=512)
+    if site_path and not site_path.startswith("/"):
+        raise ValueError("站点根目录必须以 / 开头")
 
     return {
         "panel_id": panel_id,

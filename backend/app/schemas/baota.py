@@ -1,38 +1,39 @@
 from datetime import datetime
-from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.schemas.validators import clean_name, clean_token, clean_url
+
 
 def _validate_panel_url(value: str) -> str:
-    value = (value or "").strip().rstrip("/")
-    parsed = urlparse(value)
-    if (
-        parsed.scheme not in ("http", "https")
-        or not parsed.netloc
-        or parsed.username
-        or parsed.password
-        or parsed.query
-        or parsed.fragment
-    ):
-        raise ValueError("面板地址必须为 http(s) URL，且不能包含用户名密码、查询参数或片段")
-    return value
+    value = clean_url(
+        value,
+        label="面板地址",
+        schemes=("http", "https"),
+        max_length=512,
+        allow_userinfo=False,
+        allow_query=False,
+        allow_fragment=False,
+    )
+    return value.rstrip("/")
 
 
 class BaotaPanelCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=128)
-    panel_url: str = Field(min_length=1, max_length=512)
-    api_key: str = Field(min_length=1, max_length=256)
+    name: str
+    panel_url: str
+    api_key: str
     verify_tls: bool = True
     enabled: bool = True
 
-    @field_validator("name", "api_key")
+    @field_validator("name")
     @classmethod
-    def _strip_required(cls, value: str) -> str:
-        value = value.strip()
-        if not value:
-            raise ValueError("不能为空")
-        return value
+    def _name(cls, value: str) -> str:
+        return clean_name(value, label="面板名称", max_length=128)
+
+    @field_validator("api_key")
+    @classmethod
+    def _api_key(cls, value: str) -> str:
+        return clean_token(value, label="API 密钥", max_length=256)
 
     @field_validator("panel_url")
     @classmethod
@@ -41,26 +42,30 @@ class BaotaPanelCreate(BaseModel):
 
 
 class BaotaPanelUpdate(BaseModel):
-    name: str | None = Field(default=None, min_length=1, max_length=128)
-    panel_url: str | None = Field(default=None, min_length=1, max_length=512)
-    api_key: str | None = Field(default=None, max_length=256)
+    name: str | None = None
+    panel_url: str | None = None
+    api_key: str | None = None
     verify_tls: bool | None = None
     enabled: bool | None = None
 
     @field_validator("name")
     @classmethod
-    def _strip_name(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        value = value.strip()
-        if not value:
-            raise ValueError("名称不能为空")
-        return value
+    def _name(cls, value: str | None) -> str | None:
+        return None if value is None else clean_name(value, label="面板名称", max_length=128)
 
     @field_validator("panel_url")
     @classmethod
     def _url(cls, value: str | None) -> str | None:
         return None if value is None else _validate_panel_url(value)
+
+    @field_validator("api_key")
+    @classmethod
+    def _api_key(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not value.strip():
+            return None  # blank means keep existing key
+        return clean_token(value, label="API 密钥", max_length=256)
 
 
 class BaotaPanelResponse(BaseModel):

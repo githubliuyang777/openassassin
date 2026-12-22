@@ -109,6 +109,7 @@ import {
   batchDeleteGroups, batchDeleteRecipients,
 } from '@/api/notification-groups'
 import BatchDeleteButton from '@/components/BatchDeleteButton.vue'
+import { checkName, checkRecipientAddress, trimmed } from '@/utils/validation'
 import type { NotificationGroup, NotificationRecipient } from '@/api/notification-groups'
 
 const message = useMessage()
@@ -208,18 +209,21 @@ function openGroupEdit(row: NotificationGroup) {
 }
 
 async function handleGroupSave() {
-  if (!groupForm.value.name.trim()) { message.warning('请输入名称'); return }
+  const nameError = checkName(groupForm.value.name, '名称', 64)
+  if (nameError) { message.warning(nameError); return }
   saving.value = true
   try {
+    const payload = { name: trimmed(groupForm.value.name) }
     if (editingGroupId.value) {
-      await updateGroup(editingGroupId.value, groupForm.value)
+      await updateGroup(editingGroupId.value, payload)
     } else {
-      await createGroup(groupForm.value)
+      await createGroup(payload)
     }
     showGroupForm.value = false
     await loadData()
-  } catch (_e) { /* ignore */ }
-  finally { saving.value = false }
+  } catch (e: any) {
+    message.error(e.message || '操作失败')
+  } finally { saving.value = false }
 }
 
 function clearSelections() {
@@ -272,20 +276,29 @@ function openRecipientEdit(row: NotificationRecipient) {
 }
 
 async function handleRecipientSave() {
-  if (!recipientForm.value.name.trim() || !recipientForm.value.address.trim() || !recipientForm.value.group_id) {
-    message.warning('请填写完整信息'); return
-  }
+  const nameError = checkName(recipientForm.value.name, '名称', 64)
+  if (nameError) { message.warning(nameError); return }
+  if (!recipientForm.value.group_id) { message.warning('请选择所属通知组'); return }
+  const addressError = checkRecipientAddress(recipientForm.value.channel_type, recipientForm.value.address)
+  if (addressError) { message.warning(addressError); return }
   saving.value = true
   try {
+    const payload = {
+      name: trimmed(recipientForm.value.name),
+      channel_type: recipientForm.value.channel_type,
+      address: trimmed(recipientForm.value.address),
+      group_id: recipientForm.value.group_id,
+    }
     if (editingRecipientId.value) {
-      await updateRecipient(editingRecipientId.value, recipientForm.value as any)
+      await updateRecipient(editingRecipientId.value, payload as any)
     } else {
-      await createRecipient(recipientForm.value as any)
+      await createRecipient(payload as any)
     }
     showRecipientForm.value = false
     await loadData()
-  } catch (_e) { /* ignore */ }
-  finally { saving.value = false }
+  } catch (e: any) {
+    message.error(e.message || '操作失败')
+  } finally { saving.value = false }
 }
 
 function handleRecipientDelete(row: NotificationRecipient) {

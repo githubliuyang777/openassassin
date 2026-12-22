@@ -3,15 +3,15 @@
     <n-h3 style="margin-bottom: 16px">网络测试</n-h3>
 
     <n-card title="TCP 连通性测试" style="max-width: 600px; margin-bottom: 24px">
-      <n-form ref="formRef" :model="form" label-placement="top">
+      <n-form ref="formRef" :model="form" :rules="rules" label-placement="top">
         <n-grid :cols="3" :x-gap="16">
           <n-grid-item :span="2">
-            <n-form-item path="host" label="主机地址" :rule="{ required: true, message: '请输入 IP 或域名' }">
+            <n-form-item path="host" label="主机地址">
               <n-input v-model:value="form.host" placeholder="如: 192.168.1.1 或 example.com" />
             </n-form-item>
           </n-grid-item>
           <n-grid-item>
-            <n-form-item path="port" label="端口" :rule="{ required: true, type: 'number', message: '请输入端口' }">
+            <n-form-item path="port" label="端口">
               <n-input-number v-model:value="form.port" :min="1" :max="65535" style="width: 100%" />
             </n-form-item>
           </n-grid-item>
@@ -67,11 +67,35 @@ import { useMessage, NTag, NButton, NIcon, NText, NSpace, NForm, NFormItem, NInp
 import { testNetwork } from '@/api/network'
 import type { NetworkTestResult } from '@/api/network'
 import type { DataTableColumn } from 'naive-ui'
+import { checkHost, trimmed } from '@/utils/validation'
 
 const message = useMessage()
 const formRef = ref()
 
 const form = ref({ host: '', port: 80, timeout: 5 })
+const rules = {
+  host: [
+    { required: true, message: '请输入 IP 或域名', trigger: ['input', 'blur'] },
+    {
+      validator: (_rule: unknown, value: string) => {
+        const msg = checkHost(value, '主机地址')
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
+  ],
+  port: [
+    { required: true, type: 'number' as const, message: '请输入端口', trigger: ['change', 'blur'] },
+    {
+      validator: (_rule: unknown, value: number | null) => {
+        if (value === null || value === undefined) return new Error('请输入端口')
+        if (!Number.isInteger(value) || value < 1 || value > 65535) return new Error('端口必须在 1-65535 之间')
+        return true
+      },
+      trigger: ['change', 'blur'],
+    },
+  ],
+}
 const testing = ref(false)
 const lastResult = ref<NetworkTestResult | null>(null)
 const history = ref<NetworkTestResult[]>([])
@@ -93,12 +117,12 @@ async function handleTest() {
 
   testing.value = true
   try {
-    const resp = await testNetwork(form.value)
+    const resp = await testNetwork({ ...form.value, host: trimmed(form.value.host) })
     lastResult.value = resp.data
     history.value.unshift(resp.data)
     if (history.value.length > 20) history.value.pop()
   } catch (e: any) {
-    message.error(e.response?.data?.detail || '测试失败')
+    message.error(e.message || e.response?.data?.detail || '测试失败')
   } finally {
     testing.value = false
   }

@@ -13,6 +13,7 @@ from app import tracing
 from app.database import SessionLocal, china_now
 from app.models.site_monitor import SiteMonitor, SiteCheckResult
 from app.schemas.site_monitor import SiteMonitorCreate, SiteMonitorUpdate
+from app.schemas.validators import clean_monitor_target, parse_host_port
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +67,13 @@ def create_monitor(db: Session, data: SiteMonitorCreate) -> SiteMonitor:
 
 
 def update_monitor(db: Session, monitor: SiteMonitor, data: SiteMonitorUpdate) -> SiteMonitor:
+    fields = data.model_fields_set
+    target = data.target if "target" in fields else monitor.target
+    monitor_type = data.monitor_type if "monitor_type" in fields else (monitor.monitor_type or "http")
+    if "target" in fields or "monitor_type" in fields:
+        target = clean_monitor_target(target, monitor_type, label="目标地址")
+        if "target" in fields:
+            data = data.model_copy(update={"target": target})
     for field, value in data.model_dump(exclude_unset=True).items():
         setattr(monitor, field, value)
     db.commit()
@@ -150,13 +158,20 @@ def get_check_history(db: Session, monitor_id: int, page: int = 1, page_size: in
 # ── Probe logic ───────────────────────────────────────────────────────────────
 
 def _probe_http(monitor: SiteMonitor) -> tuple[bool, int | None, float, str | None]:
-    codes = [int(x.strip()) for x in monitor.expected_status_codes.split(",") if x.strip()]
+    try:
+        raw_codes = str(monitor.expected_status_codes or "200").split(",")
+        codes = [int(x.strip()) for x in raw_codes if x.strip()]
+    except ValueError:
+        return False, None, 0, "期望状态码配置格式不正确"
     if not codes:
         codes = [200]
+    method = str(monitor.http_method or "GET").upper()
+    if method not in ("GET", "HEAD"):
+        return False, None, 0, "HTTP 方法配置不正确"
     try:
         start = time.perf_counter()
         resp = httpx.request(
-            method=monitor.http_method.upper(),
+            method=method,
             url=monitor.target,
             timeout=monitor.timeout,
             follow_redirects=True,
@@ -174,8 +189,10 @@ def _probe_http(monitor: SiteMonitor) -> tuple[bool, int | None, float, str | No
 
 
 def _probe_tcp(monitor: SiteMonitor) -> tuple[bool, int | None, float, str | None]:
-    host, _, port_str = monitor.target.partition(":")
-    port = int(port_str) if port_str else 80
+    try:
+        host, port = parse_host_port(monitor.target, default_port=80, label="目标地址")
+    except ValueError as exc:
+        return False, None, 0, str(exc)[:256]
     try:
         start = time.perf_counter()
         with socket.create_connection((host, port), timeout=monitor.timeout):

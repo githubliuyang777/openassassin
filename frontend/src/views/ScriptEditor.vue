@@ -47,6 +47,7 @@ import {
   NButton, NSpace, NGrid, NGridItem, useMessage,
 } from 'naive-ui'
 import { fetchScript, createScript, updateScript } from '@/api/scripts'
+import { checkName, checkSecretValue, checkText, trimmed } from '@/utils/validation'
 
 const router = useRouter()
 const route = useRoute()
@@ -72,9 +73,45 @@ const form = ref({
 })
 
 const rules = {
-  name: [{ required: true, message: '请输入脚本名称' }],
-  type: [{ required: true, message: '请选择类型' }],
-  content: [{ required: true, message: '请输入脚本内容' }],
+  name: [
+    { required: true, message: '请输入脚本名称', trigger: ['input', 'blur'] },
+    {
+      validator: (_rule: unknown, value: string) => {
+        const msg = checkName(value, '脚本名称', 128)
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
+  ],
+  description: [
+    {
+      validator: (_rule: unknown, value: string) => {
+        const msg = checkText(value, '描述', 512)
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
+  ],
+  type: [{ required: true, message: '请选择类型', trigger: ['change', 'blur'] }],
+  content: [
+    {
+      validator: (_rule: unknown, value: string) => {
+        const msg = checkSecretValue(value, '脚本内容', 256 * 1024)
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['blur'],
+    },
+  ],
+  timeout: [
+    {
+      validator: (_rule: unknown, value: number | null) => {
+        if (value === null || value === undefined) return new Error('请输入超时时间')
+        if (!Number.isInteger(value) || value < 1 || value > 3600) return new Error('超时时间必须在 1-3600 秒之间')
+        return true
+      },
+      trigger: ['change', 'blur'],
+    },
+  ],
 }
 
 const saving = ref(false)
@@ -94,12 +131,17 @@ async function handleSave() {
   const valid = await formRef.value?.validate().catch(() => false)
   if (!valid) return
   saving.value = true
+  const payload = {
+    ...form.value,
+    name: trimmed(form.value.name),
+    description: trimmed(form.value.description),
+  }
   try {
     if (isEdit.value) {
-      await updateScript(Number(route.params.id), form.value)
+      await updateScript(Number(route.params.id), payload)
       message.success('更新成功')
     } else {
-      await createScript(form.value)
+      await createScript(payload)
       message.success('创建成功')
     }
     router.push('/scripts')

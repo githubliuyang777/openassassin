@@ -47,9 +47,11 @@ def _parse_kubeconfig_expiry(content: str) -> datetime | None:
 @router.post("/parse-kubeconfig")
 def parse_kubeconfig(body: dict):
     """Parse a kubeconfig value and extract the client certificate expiry date."""
-    content = body.get("value", "")
-    if not content:
+    content = body.get("value", "") if isinstance(body, dict) else ""
+    if not isinstance(content, str) or not content.strip():
         raise HTTPException(status_code=400, detail="请提供 kubeconfig 内容")
+    if len(content) > 65536:
+        raise HTTPException(status_code=400, detail="kubeconfig 内容过长")
 
     expires_at = _parse_kubeconfig_expiry(content)
     if expires_at is None:

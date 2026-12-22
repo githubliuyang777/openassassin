@@ -1,16 +1,19 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.schemas.validators import clean_email
 
 
 class TestEmailRequest(BaseModel):
-    email: str = Field(
-        min_length=3,
-        max_length=254,
-        pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$",
-    )
+    email: str
     provider: Literal["auto", "primary", "fallback"] = "auto"
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, value: str) -> str:
+        return clean_email(value, label="邮箱地址", max_length=254)
 
 
 class SmtpProviderStatus(BaseModel):

@@ -15,6 +15,7 @@ from app.schemas.notification import (
     NotificationGroupCreate, NotificationGroupUpdate,
     NotificationRecipientCreate, NotificationRecipientUpdate,
 )
+from app.schemas.validators import validate_recipient_address
 from app.services import batch_service
 
 logger = logging.getLogger(__name__)
@@ -132,7 +133,12 @@ def create_recipient(db: Session, data: NotificationRecipientCreate) -> Notifica
 
 
 def update_recipient(db: Session, recipient: NotificationRecipient, data: NotificationRecipientUpdate) -> NotificationRecipient:
-    for field, value in data.model_dump(exclude_unset=True).items():
+    values = data.model_dump(exclude_unset=True)
+    if "channel_type" in values or "address" in values:
+        channel = values.get("channel_type", recipient.channel_type)
+        address = values.get("address", recipient.address)
+        values["address"] = validate_recipient_address(channel, address)
+    for field, value in values.items():
         setattr(recipient, field, value)
     db.commit()
     db.refresh(recipient)

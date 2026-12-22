@@ -44,6 +44,7 @@ import axios from 'axios'
 import { NLayout, NCard, NForm, NFormItem, NInput, NButton, useMessage } from 'naive-ui'
 
 import SliderCaptcha from '@/components/SliderCaptcha.vue'
+import { checkDigits6, checkEmail, checkNewPassword, trimmed } from '@/utils/validation'
 
 const router = useRouter()
 const message = useMessage()
@@ -58,18 +59,39 @@ const emailForm = ref({ email: '' })
 const emailFormRef = ref()
 const emailRules = {
   email: [
-    { required: true, message: '请输入邮箱地址' },
-    { type: 'email' as const, message: '请输入有效的邮箱地址', trigger: 'blur' },
+    { required: true, message: '请输入邮箱地址', trigger: ['input', 'blur'] },
+    {
+      validator: (_rule: unknown, value: string) => {
+        const msg = checkEmail(value, 128, '邮箱地址')
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
   ],
 }
 
 const resetForm = ref({ code: '', newPassword: '' })
 const resetFormRef = ref()
 const resetRules = {
-  code: [{ required: true, message: '请输入验证码' }],
+  code: [
+    { required: true, message: '请输入验证码', trigger: ['input', 'blur'] },
+    {
+      validator: (_rule: unknown, value: string) => {
+        const msg = checkDigits6(value, '验证码')
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
+  ],
   newPassword: [
-    { required: true, message: '请输入新密码' },
-    { min: 6, message: '密码至少6位', trigger: 'blur' },
+    { required: true, message: '请输入新密码', trigger: ['input', 'blur'] },
+    {
+      validator: (_rule: unknown, value: string) => {
+        const msg = checkNewPassword(value)
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
   ],
 }
 
@@ -88,7 +110,7 @@ async function sendResetCodeEmail() {
   sending.value = true
   try {
     const resp = await axios.post('/api/v1/auth/forgot-password', {
-      email: emailForm.value.email,
+      email: trimmed(emailForm.value.email),
       verification_token: verificationToken.value,
     })
     message.success(resp.data.message || '验证码已发送')
@@ -106,8 +128,8 @@ async function handleReset() {
   resetting.value = true
   try {
     await axios.post('/api/v1/auth/reset-password', {
-      email: emailForm.value.email,
-      code: resetForm.value.code,
+      email: trimmed(emailForm.value.email),
+      code: trimmed(resetForm.value.code),
       new_password: resetForm.value.newPassword,
     })
     message.success('密码重置成功，请使用新密码登录')

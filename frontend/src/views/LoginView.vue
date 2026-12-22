@@ -56,6 +56,7 @@ import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { NLayout, NCard, NForm, NFormItem, NInput, NButton, useMessage } from 'naive-ui'
+import { checkDigits6, checkRecoveryCode, checkText, trimmed } from '@/utils/validation'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -70,8 +71,17 @@ const useRecovery = ref(false)
 const recoveryCode = ref('')
 
 const rules = {
-  username: [{ required: true, message: '请输入用户名' }],
-  password: [{ required: true, message: '请输入密码' }],
+  username: [
+    { required: true, message: '请输入用户名', trigger: ['input', 'blur'] },
+    {
+      validator: (_rule: unknown, value: string) => {
+        const msg = checkText(value, '用户名', 64, true)
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
+  ],
+  password: [{ required: true, message: '请输入密码', trigger: ['input', 'blur'] }],
 }
 
 function cancelMfa() {
@@ -86,7 +96,7 @@ async function handleLogin() {
   if (!valid) return
   loading.value = true
   try {
-    const result = await auth.login(form.value.username, form.value.password)
+    const result = await auth.login(trimmed(form.value.username), form.value.password)
     if (result.mfa_required) {
       step.value = 'mfa'
     } else {
@@ -100,13 +110,14 @@ async function handleLogin() {
 }
 
 async function handleMfaSubmit() {
-  if (totpCode.value.length !== 6) {
-    message.warning('请输入6位验证码')
+  const codeError = checkDigits6(totpCode.value, '动态验证码')
+  if (codeError) {
+    message.warning(codeError)
     return
   }
   loading.value = true
   try {
-    await auth.verifyMfa(totpCode.value)
+    await auth.verifyMfa(trimmed(totpCode.value))
     router.push('/')
   } catch (e: any) {
     message.error(e.message || '验证失败')
@@ -116,13 +127,14 @@ async function handleMfaSubmit() {
 }
 
 async function handleMfaRecovery() {
-  if (!recoveryCode.value.trim()) {
-    message.warning('请输入备用码')
+  const codeError = checkRecoveryCode(recoveryCode.value)
+  if (codeError) {
+    message.warning(codeError)
     return
   }
   loading.value = true
   try {
-    await auth.verifyRecoveryCode(recoveryCode.value.trim())
+    await auth.verifyRecoveryCode(trimmed(recoveryCode.value).toUpperCase())
     router.push('/')
   } catch (e: any) {
     message.error(e.message || '验证失败')

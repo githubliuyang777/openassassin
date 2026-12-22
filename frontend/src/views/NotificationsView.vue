@@ -96,7 +96,7 @@
 
     <!-- DingTalk Config Form -->
     <n-card title="钉钉配置" style="margin-bottom: 24px">
-      <n-form ref="dtFormRef" :model="dtForm" label-placement="top">
+      <n-form ref="dtFormRef" :model="dtForm" :rules="dtRules" label-placement="top">
         <n-form-item path="webhook_url" label="Webhook 地址">
           <n-input v-model:value="dtForm.webhook_url" placeholder="https://oapi.dingtalk.com/robot/send?access_token=..." />
         </n-form-item>
@@ -129,6 +129,7 @@ import {
   updateDingTalkConfig, testDingTalk,
 } from '@/api/notifications'
 import type { CircuitHealth, SmtpStatus, SmtpTestProvider } from '@/api/notifications'
+import { checkDingTalkSecret, checkDingTalkWebhook, checkEmail, trimmed } from '@/utils/validation'
 
 const formRef = ref()
 const sending = ref(false)
@@ -143,8 +144,14 @@ const providerOptions = computed(() => [
 ])
 const rules = {
   email: [
-    { required: true, message: '请输入收件人邮箱' },
-    { type: 'email' as const, message: '请输入正确的邮箱格式', trigger: 'blur' },
+    { required: true, message: '请输入收件人邮箱', trigger: ['input', 'blur'] },
+    {
+      validator: (_rule: unknown, value: string) => {
+        const msg = checkEmail(value, 254, '收件人邮箱')
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
   ],
 }
 
@@ -179,7 +186,7 @@ async function handleSend() {
   sending.value = true
   result.value = null
   try {
-    const data = await sendTestEmail(form.value.email, form.value.provider)
+    const data = await sendTestEmail(trimmed(form.value.email), form.value.provider)
     result.value = { type: 'success', title: '发送成功', message: data.message }
   } catch (e: any) {
     result.value = { type: 'error', title: '发送失败', message: e.message || '未知错误' }
@@ -202,6 +209,28 @@ const dtForm = ref({
   is_enabled: false,
 })
 
+const dtRules = {
+  webhook_url: [
+    { required: true, message: '请输入钉钉 Webhook 地址', trigger: ['input', 'blur'] },
+    {
+      validator: (_rule: unknown, value: string) => {
+        const msg = checkDingTalkWebhook(value)
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
+  ],
+  secret: [
+    {
+      validator: (_rule: unknown, value: string) => {
+        const msg = checkDingTalkSecret(value)
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
+  ],
+}
+
 async function loadDingTalk() {
   try {
     const [status, config] = await Promise.all([
@@ -217,12 +246,14 @@ async function loadDingTalk() {
 }
 
 async function handleSaveDtConfig() {
+  const valid = await dtFormRef.value?.validate().catch(() => false)
+  if (!valid) return
   savingDt.value = true
   dtResult.value = null
   try {
     await updateDingTalkConfig({
-      webhook_url: dtForm.value.webhook_url,
-      secret: dtForm.value.secret || undefined,
+      webhook_url: trimmed(dtForm.value.webhook_url),
+      secret: trimmed(dtForm.value.secret) || undefined,
       is_enabled: dtForm.value.is_enabled,
     })
     dtResult.value = { type: 'success', title: '保存成功', message: '钉钉配置已更新' }

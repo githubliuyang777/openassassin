@@ -214,6 +214,7 @@ import {
 } from '@/api/site-monitors'
 import BatchDeleteButton from '@/components/BatchDeleteButton.vue'
 import { fetchGroups } from '@/api/notification-groups'
+import { checkMonitorTarget, checkName, checkStatusCodes, trimmed } from '@/utils/validation'
 import type { NotificationGroup } from '@/api/notification-groups'
 import type { SiteMonitor, SiteMonitorCreate, SiteCheckResult, HeatmapCell } from '@/api/site-monitors'
 
@@ -261,8 +262,44 @@ const selectedGroupChannels = computed(() => {
 })
 
 const rules = {
-  name: [{ required: true, message: '请输入名称' }],
-  target: [{ required: true, message: '请输入目标' }],
+  name: [
+    { required: true, message: '请输入名称', trigger: ['input', 'blur'] },
+    {
+      validator: (_rule: unknown, value: string) => {
+        const msg = checkName(value, '名称', 128)
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
+  ],
+  target: [
+    {
+      validator: (_rule: unknown, value: string | undefined) => {
+        const msg = checkMonitorTarget(value || '', form.value.monitor_type || 'http')
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
+  ],
+  expected_status_codes: [
+    {
+      validator: (_rule: unknown, value: string) => {
+        if (form.value.monitor_type !== 'http') return true
+        const msg = checkStatusCodes(value)
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
+  ],
+  group_name: [
+    {
+      validator: (_rule: unknown, value: string) => {
+        const msg = checkName(value || '', '分组', 64, false)
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
+  ],
 }
 
 function onTypeChange() {
@@ -375,18 +412,25 @@ async function handleSave() {
   const valid = await formRef.value?.validate().catch(() => false)
   if (!valid) return
   saving.value = true
+  const payload = {
+    ...form.value,
+    name: trimmed(form.value.name),
+    target: trimmed(form.value.target),
+    expected_status_codes: trimmed(form.value.expected_status_codes),
+    group_name: trimmed(form.value.group_name || ''),
+  }
   try {
     if (editingId.value) {
-      await updateSiteMonitor(editingId.value, form.value)
+      await updateSiteMonitor(editingId.value, payload)
       message.success('更新成功')
     } else {
-      await createSiteMonitor(form.value)
+      await createSiteMonitor(payload)
       message.success('创建成功')
     }
     showForm.value = false
     await loadMonitors()
   } catch (e: any) {
-    message.error(e.response?.data?.detail || '操作失败')
+    message.error(e.message || e.response?.data?.detail || '操作失败')
   } finally { saving.value = false }
 }
 
