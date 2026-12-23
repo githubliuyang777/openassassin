@@ -33,6 +33,7 @@ TOKEN=$(jq -r '.access_token' /tmp/smoke_resp.txt 2>/dev/null || true)
 # 2. Auth guard
 check "POST /api/v1/auth/login — bad password" 401 POST "$BASE/api/v1/auth/login" \
   '{"username":"admin","password":"wrong"}'
+check "GET /api/v1/alb-logs/sources — unauthenticated" 401 GET "$BASE/api/v1/alb-logs/sources"
 
 AUTH_HEADER=""
 if [ -n "$TOKEN" ] && [ "$TOKEN" != "null" ]; then
@@ -112,6 +113,8 @@ fi
 if [ -n "$AUTH_HEADER" ]; then
   check "GET /api/v1/cert-providers — authenticated" 200 GET "$BASE/api/v1/cert-providers" "" "$AUTH_HEADER"
   check "GET /api/v1/baota/panels — authenticated" 200 GET "$BASE/api/v1/baota/panels" "" "$AUTH_HEADER"
+  check "GET /api/v1/alb-logs/regions — authenticated" 200 GET "$BASE/api/v1/alb-logs/regions" "" "$AUTH_HEADER"
+  check "GET /api/v1/alb-logs/sources — authenticated" 200 GET "$BASE/api/v1/alb-logs/sources" "" "$AUTH_HEADER"
 fi
 
 # 7d. Bulk delete (batch endpoint + validation)

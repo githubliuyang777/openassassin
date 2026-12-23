@@ -15,6 +15,15 @@ from app.services import credential_service
 router = APIRouter(prefix="/credentials", tags=["credentials"])
 
 
+def _credential_in_use_detail(exc: credential_service.CredentialInUseError) -> str:
+    parts = []
+    if exc.host_count:
+        parts.append(f"{exc.host_count} 台主机")
+    if exc.alb_source_count:
+        parts.append(f"{exc.alb_source_count} 个 ALB 日志源")
+    return f"密钥仍被 {'、'.join(parts)} 引用，请先解除引用"
+
+
 def _parse_kubeconfig_expiry(content: str) -> datetime | None:
     """Try to extract client certificate expiry from kubeconfig content. Returns None if not found."""
     if not content:
@@ -128,6 +137,24 @@ def update_credential(
     cred = db.query(Credential).filter(Credential.id == credential_id).first()
     if not cred:
         raise HTTPException(status_code=404, detail="密钥不存在")
+    if data.type is not None and data.type != cred.type:
+        if data.type == "aws":
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="不能直接改为 AWS 凭证，请新建 AWS 凭证并填写 Access Key/Secret Access Key",
+            )
+        if cred.type == "aws":
+            from app.models.alb_log_source import AlbLogSource
+            count = (
+                db.query(AlbLogSource)
+                .filter(AlbLogSource.credential_id == cred.id)
+                .count()
+            )
+            if count:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"AWS 凭证仍被 {count} 个 ALB 日志源引用，请先解除引用",
+                )
     for k, v in data.model_dump(exclude_unset=True).items():
         setattr(cred, k, v)
     db.commit()
@@ -146,7 +173,7 @@ def batch_delete(
     except credential_service.CredentialInUseError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"密钥仍被 {exc.host_count} 台主机引用，请先解除引用",
+            detail=_credential_in_use_detail(exc),
         )
     return BatchDeleteResponse(deleted=deleted, missing=missing)
 
@@ -162,7 +189,7 @@ def delete_credential(
     except credential_service.CredentialInUseError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"密钥仍被 {exc.host_count} 台主机引用，请先解除引用",
+            detail=_credential_in_use_detail(exc),
         )
     if not deleted:
         raise HTTPException(status_code=404, detail="密钥不存在")

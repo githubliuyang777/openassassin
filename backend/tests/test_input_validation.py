@@ -328,7 +328,7 @@ class TestOtherInputValidationAPI:
         secret = "  line1\nline2  "
         created = client.post(
             "/api/v1/credentials",
-            json={**base, "name": " 名称 ", "value": secret, "type": "aws"},
+            json={**base, "name": " 名称 ", "value": secret, "type": "generic"},
             headers=auth_headers,
         )
         assert created.status_code == 201

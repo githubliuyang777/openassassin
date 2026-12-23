@@ -43,9 +43,29 @@
             </n-form-item>
           </n-grid-item>
         </n-grid>
-        <n-form-item path="value" label="密钥值">
+        <n-form-item v-if="createForm.type !== 'aws'" path="value" label="密钥值">
           <n-input type="textarea" v-model:value="createForm.value" placeholder="密钥内容" :rows="4" />
         </n-form-item>
+        <template v-if="createForm.type === 'aws'">
+          <n-form-item path="aws_access_key_id" label="Access Key ID">
+            <n-input v-model:value="awsForm.access_key_id" placeholder="如: AKIA..." />
+          </n-form-item>
+          <n-form-item path="aws_secret_access_key" label="Secret Access Key">
+            <n-input v-model:value="awsForm.secret_access_key" type="password" show-password-on="click" placeholder="Secret Access Key" />
+          </n-form-item>
+          <n-grid :cols="2" :x-gap="16">
+            <n-grid-item>
+              <n-form-item path="aws_region" label="默认 Region（可选）">
+                <n-input v-model:value="awsForm.region" placeholder="ap-southeast-1" />
+              </n-form-item>
+            </n-grid-item>
+            <n-grid-item>
+              <n-form-item path="aws_session_token" label="Session Token（可选）">
+                <n-input v-model:value="awsForm.session_token" type="password" show-password-on="click" placeholder="临时凭证选填" />
+              </n-form-item>
+            </n-grid-item>
+          </n-grid>
+        </template>
         <n-form-item path="expires_at" label="截止有效期">
           <n-space style="width: 100%">
             <n-date-picker v-model:formatted-value="createForm.expires_at" type="datetime"
@@ -120,7 +140,7 @@ import {
 import BatchDeleteButton from '@/components/BatchDeleteButton.vue'
 import { fetchGroups } from '@/api/notification-groups'
 import type { NotificationGroup } from '@/api/notification-groups'
-import { checkEnvKey, checkName, checkSecretValue, checkText, trimmed } from '@/utils/validation'
+import { buildAwsCredentialValue, checkAwsRegion, checkEnvKey, checkName, checkSecretValue, checkText, checkTokenValue, trimmed } from '@/utils/validation'
 
 const message = useMessage()
 
@@ -148,6 +168,12 @@ const createForm = ref({
   alert_enabled: true,
   notification_group_id: null as number | null,
 })
+const awsForm = ref({
+  access_key_id: '',
+  secret_access_key: '',
+  region: 'ap-southeast-1',
+  session_token: '',
+})
 const createFormRef = ref()
 const createRules = {
   name: [
@@ -173,10 +199,51 @@ const createRules = {
   value: [
     {
       validator: (_rule: unknown, value: string) => {
+        if (createForm.value.type === 'aws') return true
         const msg = checkSecretValue(value)
         return msg ? new Error(msg) : true
       },
       trigger: ['blur'],
+    },
+  ],
+  aws_access_key_id: [
+    {
+      validator: () => {
+        const msg = checkTokenValue(awsForm.value.access_key_id, 'Access Key ID', 256)
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
+  ],
+  aws_secret_access_key: [
+    {
+      validator: () => {
+        const msg = checkTokenValue(awsForm.value.secret_access_key, 'Secret Access Key', 512)
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
+  ],
+  aws_region: [
+    {
+      validator: () => {
+        const region = trimmed(awsForm.value.region)
+        if (!region) return true
+        const msg = checkAwsRegion(region, '默认 Region')
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
+    },
+  ],
+  aws_session_token: [
+    {
+      validator: () => {
+        const token = trimmed(awsForm.value.session_token)
+        if (!token) return true
+        const msg = checkTokenValue(token, 'Session Token', 4096)
+        return msg ? new Error(msg) : true
+      },
+      trigger: ['input', 'blur'],
     },
   ],
   description: [
@@ -208,6 +275,7 @@ function typeColor(type: string): TagColor {
     kubeconfig: 'warning',
     tls_cert: 'error',
     api_token: 'info',
+    aws: 'info',
     generic: 'default',
   }
   return colors[type] || 'default'
@@ -317,11 +385,15 @@ async function handleCreate() {
       key: trimmed(createForm.value.key),
       description: trimmed(createForm.value.description),
     }
+    if (createForm.value.type === 'aws') {
+      payload.value = buildAwsCredentialValue(awsForm.value)
+    }
     if (!payload.expires_at) payload.expires_at = null
     await createCredential(payload)
     message.success('创建成功')
     showCreate.value = false
     createForm.value = { name: '', key: '', value: '', description: '', type: 'generic', expires_at: null, alert_enabled: true, notification_group_id: null }
+    awsForm.value = { access_key_id: '', secret_access_key: '', region: 'ap-southeast-1', session_token: '' }
     load()
   } catch (e: any) {
     message.error(e.message)

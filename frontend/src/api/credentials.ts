@@ -50,6 +50,7 @@ export function deleteCredential(id: number) {
 
 export const CREDENTIAL_TYPES = [
   { label: '通用密钥', value: 'generic' },
+  { label: 'AWS 凭证', value: 'aws' },
   { label: 'Kubeconfig', value: 'kubeconfig' },
   { label: 'TLS 证书', value: 'tls_cert' },
   { label: 'API Token', value: 'api_token' },

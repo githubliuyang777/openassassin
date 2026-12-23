@@ -18,6 +18,9 @@ const DINGTALK_SECRET_RE = /^SEC[0-9a-fA-F]{64}$/
 export const VERSION_RE = /^[0-9A-Za-z][0-9A-Za-z._+~-]{0,63}$/
 export const PACKAGE_RE = /^[A-Za-z0-9@][A-Za-z0-9@/._+:-]{0,127}$/
 const IPV4_RE = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/
+const AWS_REGION_RE = /^[a-z]{2}(?:-[a-z]+)+-\d+$/
+const S3_BUCKET_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/
+const S3_PREFIX_RE = /^[A-Za-z0-9._/-]+$/
 
 export function trimmed(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
@@ -362,4 +365,68 @@ export function checkNewPassword(value: string): string | null {
   const bytes = new TextEncoder().encode(value).length
   if (bytes > 72) return '新密码长度不能超过72字节'
   return null
+}
+
+export function checkAwsRegion(value: string, label = 'AWS 区域'): string | null {
+  const v = trimmed(value).toLowerCase()
+  if (!v) return `${label}不能为空`
+  if (v.length > 32) return `${label}长度不能超过32个字符`
+  if (WHITESPACE_RE.test(v) || hasControl(v)) return `${label}不能包含空格或非法字符`
+  if (!AWS_REGION_RE.test(v)) return `${label}格式不正确，示例：ap-southeast-1`
+  return null
+}
+
+export function checkS3Bucket(value: string, label = 'S3 桶名'): string | null {
+  const v = trimmed(value)
+  if (!v) return `${label}不能为空`
+  if (v.length < 3 || v.length > 63) return `${label}长度必须在 3-63 个字符之间`
+  if (WHITESPACE_RE.test(v) || hasControl(v) || !/^[a-z0-9.-]+$/.test(v)) {
+    return `${label}只能包含小写字母、数字、点和短横线`
+  }
+  if (v.startsWith('.') || v.startsWith('-') || v.endsWith('.') || v.endsWith('-') || v.includes('..')) {
+    return `${label}不能以点或短横线开头/结尾，也不能包含连续的点`
+  }
+  if (v.split('.').some((part) => !S3_BUCKET_LABEL_RE.test(part))) {
+    return `${label}格式不正确，每段必须以字母或数字开头和结尾`
+  }
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(v)) return `${label}不能是 IP 地址格式`
+  return null
+}
+
+export function checkS3Prefix(value: string, label = 'S3 前缀', maxLength = 256): string | null {
+  const v = trimmed(value).replace(/^\/+|\/+$/g, '')
+  if (!v) return null
+  if (v.length > maxLength) return `${label}长度不能超过${maxLength}个字符`
+  if (WHITESPACE_RE.test(v) || hasControl(v) || !S3_PREFIX_RE.test(v)) {
+    return `${label}只能包含字母、数字和 / _ . -`
+  }
+  if (v.includes('..') || v.includes('//') || v.includes('\\')) {
+    return `${label}不能包含 ..、// 或反斜杠`
+  }
+  return null
+}
+
+export function checkIpAddress(value: string, label = 'IP 地址'): string | null {
+  const v = trimmed(value)
+  if (!v) return `${label}不能为空`
+  if (WHITESPACE_RE.test(v) || hasControl(v)) return `${label}格式不正确，请输入单个 IPv4/IPv6 地址`
+  if (IPV4_RE.test(v)) return null
+  if (!v.includes('%') && v.includes(':') && isIPv6(v)) return null
+  return `${label}格式不正确，请输入单个 IPv4/IPv6 地址`
+}
+
+export function buildAwsCredentialValue(form: {
+  access_key_id: string
+  secret_access_key: string
+  region?: string
+  session_token?: string
+}): string {
+  const region = trimmed(form.region || '')
+  const sessionToken = trimmed(form.session_token || '')
+  return JSON.stringify({
+    access_key_id: trimmed(form.access_key_id),
+    secret_access_key: trimmed(form.secret_access_key),
+    ...(region ? { region } : {}),
+    ...(sessionToken ? { session_token: sessionToken } : {}),
+  })
 }

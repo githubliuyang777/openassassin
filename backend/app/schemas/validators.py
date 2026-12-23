@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -37,6 +38,9 @@ AWS_REGION_RE = re.compile(r"^[a-z]{2}(?:-[a-z]+)+-\d+$")
 DINGTALK_SECRET_RE = re.compile(r"^SEC[0-9a-fA-F]{64}$")
 RECOVERY_CODE_RE = re.compile(r"^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{2}$")
 DIGITS6_RE = re.compile(r"^\d{6}$")
+S3_BUCKET_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")
+S3_BUCKET_IPV4_RE = re.compile(r"^\d+\.\d+\.\d+\.\d+$")
+S3_PREFIX_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 
 
 def _require_str(value: Any, label: str) -> str:
@@ -497,3 +501,83 @@ def clean_recovery_code(value: str, label: str = "恢复码") -> str:
     if not RECOVERY_CODE_RE.fullmatch(value):
         raise ValueError(f"{label}格式不正确，示例：ABCD-EFGH-IJ")
     return value
+
+def clean_s3_bucket(value: str, label: str = "S3 桶名") -> str:
+    value = _require_str(value, label).strip()
+    if not value:
+        raise ValueError(f"{label}不能为空")
+    if len(value) < 3 or len(value) > 63:
+        raise ValueError(f"{label}长度必须在 3-63 个字符之间")
+    if (
+        _WHITESPACE_RE.search(value)
+        or _CONTROL_RE.search(value)
+        or _INVISIBLE_RE.search(value)
+        or not re.fullmatch(r"[a-z0-9.-]+", value)
+    ):
+        raise ValueError(f"{label}只能包含小写字母、数字、点和短横线")
+    if value.startswith((".", "-")) or value.endswith((".", "-")) or ".." in value:
+        raise ValueError(f"{label}不能以点或短横线开头/结尾，也不能包含连续的点")
+    labels = value.split(".")
+    if any(not S3_BUCKET_LABEL_RE.fullmatch(part) for part in labels):
+        raise ValueError(f"{label}格式不正确，每段必须以字母或数字开头和结尾")
+    if S3_BUCKET_IPV4_RE.fullmatch(value):
+        raise ValueError(f"{label}不能是 IP 地址格式")
+    return value
+
+
+def clean_s3_prefix(value: str, label: str = "S3 前缀", max_length: int = 256) -> str:
+    value = _require_str(value, label).strip().strip("/")
+    if not value:
+        return ""
+    if len(value) > max_length:
+        raise ValueError(f"{label}长度不能超过{max_length}个字符")
+    if (
+        _WHITESPACE_RE.search(value)
+        or _CONTROL_RE.search(value)
+        or _INVISIBLE_RE.search(value)
+        or not S3_PREFIX_RE.fullmatch(value)
+    ):
+        raise ValueError(f"{label}只能包含字母、数字和 / _ . -")
+    if ".." in value or "//" in value or "\\" in value:
+        raise ValueError(f"{label}不能包含 ..、// 或反斜杠")
+    return value
+
+
+def clean_ip_address(value: str, label: str = "IP 地址") -> str:
+    value = _require_str(value, label).strip()
+    if not value:
+        raise ValueError(f"{label}不能为空")
+    if _WHITESPACE_RE.search(value) or _CONTROL_RE.search(value) or _INVISIBLE_RE.search(value):
+        raise ValueError(f"{label}格式不正确，请输入单个 IPv4/IPv6 地址")
+    try:
+        return str(ipaddress.ip_address(value))
+    except ValueError as exc:
+        raise ValueError(f"{label}格式不正确，请输入单个 IPv4/IPv6 地址") from exc
+
+
+def parse_iso_datetime(value: str, label: str = "时间") -> datetime:
+    value = _require_str(value, label).strip()
+    if not value:
+        raise ValueError(f"{label}不能为空")
+    if _WHITESPACE_RE.search(value) or _CONTROL_RE.search(value) or _INVISIBLE_RE.search(value):
+        raise ValueError(f"{label}格式不正确，需为 ISO 8601 时间")
+    normalized = value[:-1] + "+00:00" if value.endswith(("Z", "z")) else value
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError as exc:
+        raise ValueError(f"{label}格式不正确，需为 ISO 8601 时间") from exc
+    if parsed.tzinfo is None:
+        raise ValueError(f"{label}必须包含时区（Z 或 ±HH:MM）")
+    return parsed.astimezone(timezone.utc)
+
+
+def clean_time_range(
+    start: str, end: str, max_days: int = 7
+) -> tuple[datetime, datetime]:
+    start_dt = parse_iso_datetime(start, label="开始时间")
+    end_dt = parse_iso_datetime(end, label="结束时间")
+    if end_dt <= start_dt:
+        raise ValueError("结束时间必须晚于开始时间")
+    if end_dt - start_dt > timedelta(days=max_days):
+        raise ValueError(f"查询时间范围不能超过{max_days}天")
+    return start_dt, end_dt
