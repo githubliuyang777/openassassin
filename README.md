@@ -93,7 +93,7 @@ kubectl apply -k k8s
 
 ### ALB 访问日志查询
 
-- 先在「密钥管理」新建类型为「AWS 凭证」的密钥（Access Key ID、Secret Access Key，可选 Session Token 和默认 Region），再进入「监控 → ALB 访问日志 → 管理日志源」添加日志源：选择 AWS 凭证、S3 桶所在区域、桶名和可选对象前缀（推荐填写到账号/区域目录，如 `AWSLogs/123456789012/elasticloadbalancing/ap-southeast-1/`）。
+- 先在「密钥管理」新建类型为「AWS 凭证」的密钥（Access Key ID、Secret Access Key，可选 Session Token 和默认 Region），再进入「日志 → ALB 访问日志 → 日志源管理」添加日志源：选择 AWS 凭证、S3 桶所在区域、桶名和可选对象前缀（推荐填写到账号/区域目录，如 `AWSLogs/123456789012/elasticloadbalancing/ap-southeast-1/`）。
 - IAM 权限：读取桶内对象需要 `s3:ListBucket`（桶与前缀范围）和 `s3:GetObject`（桶/对象）；如桶使用 SSE-KMS 加密，还需相应 `kms:Decrypt` 权限。平台不提供自定义 S3 endpoint，只通过 AWS SDK 访问 S3。
 - 查询按 ALB 日志行内的 UTC 时间过滤（界面按本地时间选择，最多 7 天，默认最近 24 小时）；支持精确匹配单个 IPv4/IPv6，展示每个 IP 的请求数、独立 URI 数、4xx/5xx、发送字节与首末访问时间，点击可查看该 IP 的 URI 聚合明细（方法/URI/请求数/状态/流量/最后访问）。
 - 导出生成请求明细 CSV（时间、IP、方法、URI、查询串、协议、状态码、流量、处理耗时、User-Agent），使用 UTF-8 BOM 并防护表格公式注入。日志内容不落库，仅实时读取 S3；配置变更、连接测试和导出记录审计日志。

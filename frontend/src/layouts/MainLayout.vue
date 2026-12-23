@@ -80,6 +80,7 @@ import {
   MailOutline,
   BugOutline,
   CloudOutline,
+  NewspaperOutline,
 } from '@vicons/ionicons5'
 import AlertBanner from '@/components/AlertBanner.vue'
 import { fetchAlertSummary } from '@/api/alerts'
@@ -182,9 +183,16 @@ const menuOptions = [
     icon: () => h(NIcon, null, () => h(DesktopOutline)),
     children: [
       { label: '站点监控', key: 'monitor-site-monitor', icon: () => h(NIcon, null, () => h(PulseOutline)) },
-      { label: 'ALB 访问日志', key: 'monitor-alb-logs', icon: () => h(NIcon, null, () => h(CloudOutline)) },
       { label: '域名证书', key: 'monitor-domains', icon: () => h(NIcon, null, () => h(GlobeOutline)) },
       { label: '域名', key: 'monitor-domains-whois', icon: () => h(NIcon, null, () => h(GlobeOutline)) },
+    ],
+  },
+  {
+    label: '日志',
+    key: 'Logs',
+    icon: () => h(NIcon, null, () => h(NewspaperOutline)),
+    children: [
+      { label: 'ALB 访问日志', key: 'logs-alb-access', icon: () => h(NIcon, null, () => h(CloudOutline)) },
     ],
   },
   {
@@ -213,7 +221,7 @@ function activeKeyFromPath() {
   if (route.path.startsWith('/system/alert-notifications')) return 'system-alert-notifications'
   if (route.path.startsWith('/system')) return 'system-notifications'
   if (route.path.startsWith('/monitor/site-monitor')) return 'monitor-site-monitor'
-  if (route.path.startsWith('/monitor/alb-logs')) return 'monitor-alb-logs'
+  if (route.path.startsWith('/logs/alb-access')) return 'logs-alb-access'
   if (route.path.startsWith('/monitor/domains-whois')) return 'monitor-domains-whois'
   if (route.path.startsWith('/monitor')) return 'monitor-domains'
   return 'Dashboard'
@@ -242,8 +250,8 @@ function handleMenu(key: string) {
     router.push('/monitor/site-monitor')
     return
   }
-  if (key === 'monitor-alb-logs') {
-    router.push('/monitor/alb-logs')
+  if (key === 'logs-alb-access') {
+    router.push('/logs/alb-access')
     return
   }
   if (key === 'monitor-domains') {

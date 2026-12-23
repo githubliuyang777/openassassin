@@ -44,13 +44,23 @@ vi.mock('naive-ui', async () => {
     props: {
       columns: { type: Array, default: () => [] },
       data: { type: Array, default: () => [] },
+      rowProps: { type: Function, default: undefined },
     },
     setup(props) {
-      return () => h('div', { class: 'data-table' }, (props.data as any[]).map((row, rowIndex) =>
-        h('div', { class: 'row', key: rowIndex }, (props.columns as any[]).map((col) =>
+      return () => h('div', { class: 'data-table' }, (props.data as any[]).map((row, rowIndex) => {
+        const rowAttrs = props.rowProps ? (props.rowProps as any)(row) : {}
+        return h('div', { class: 'row', key: rowIndex, ...rowAttrs }, (props.columns as any[]).map((col) =>
           h('span', { class: 'cell' }, col.render ? col.render(row) : String(row[col.key] ?? ''))
         ))
-      ))
+      }))
+    },
+  })
+
+  const NStatistic = defineComponent({
+    name: 'NStatistic',
+    props: { label: { type: String, default: '' }, value: { type: [String, Number], default: '' } },
+    setup(props) {
+      return () => h('div', { class: 'statistic' }, [props.label, String(props.value ?? '')])
     },
   })
 
@@ -105,6 +115,7 @@ vi.mock('naive-ui', async () => {
     NSelect: slotComponent('div'),
     NSpace: slotComponent('div'),
     NText: slotComponent('span'),
+    NStatistic,
     useMessage: () => mocks.message,
     useDialog: () => mocks.dialog,
   }
@@ -211,9 +222,9 @@ describe('AlbLogView', () => {
     expect(wrapper.text()).toContain('203.0.113.10')
     expect(wrapper.text()).toContain('扫描对象')
 
-    const viewUris = wrapper.findAll('button').find((button) => button.text().trim() === '查看 URI')
-    expect(viewUris).toBeDefined()
-    await viewUris!.trigger('click')
+    const ipRow = wrapper.findAll('.row').find((row) => row.text().includes('203.0.113.10'))
+    expect(ipRow).toBeDefined()
+    await ipRow!.trigger('click')
     await flushPromises()
     expect(mocks.fetchAlbLogIpUris).toHaveBeenCalledTimes(1)
     expect(mocks.fetchAlbLogIpUris.mock.calls[0][0]).toMatchObject({
