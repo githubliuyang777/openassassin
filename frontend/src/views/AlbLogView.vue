@@ -1,50 +1,60 @@
 <template>
   <div>
-    <n-space justify="space-between" align="center" style="margin-bottom: 16px">
-      <n-h3 style="margin: 0">ALB 访问日志</n-h3>
-      <n-space>
-        <n-button v-if="isAdmin" @click="openSourceModal">管理日志源</n-button>
-        <n-button type="primary" :loading="loading" @click="handleQuery">查询</n-button>
-        <n-button :loading="exporting" @click="handleExport()">导出 CSV</n-button>
+    <n-space justify="space-between" align="center" style="margin-bottom: 12px">
+      <n-space align="center" :size="8">
+        <n-h3 style="margin: 0">ALB 访问日志</n-h3>
+        <n-text depth="3" style="font-size: 12px">日志 / ALB 访问日志</n-text>
       </n-space>
+      <n-button v-if="isAdmin" @click="openSourceModal">日志源管理</n-button>
     </n-space>
 
-    <n-card size="small" style="margin-bottom: 16px">
-      <n-grid :cols="24" :x-gap="12" :y-gap="8">
-        <n-grid-item :span="6">
-          <n-form-item label="日志源" style="margin-bottom: 0">
-            <n-select
-              v-model:value="sourceId"
-              :options="sourceOptions"
-              :loading="sourcesLoading"
-              placeholder="选择 ALB 日志源"
-              style="width: 100%"
-            />
-          </n-form-item>
-        </n-grid-item>
-        <n-grid-item :span="10">
-          <n-form-item label="时间范围（UTC 日志，界面按本地时间显示，最多 7 天）" style="margin-bottom: 0">
-            <n-date-picker
-              v-model:value="range"
-              type="datetimerange"
-              :shortcuts="rangeShortcuts"
-              clearable
-              style="width: 100%"
-            />
-          </n-form-item>
-        </n-grid-item>
-        <n-grid-item :span="8">
-          <n-form-item label="IP 筛选（精确匹配，可留空）" style="margin-bottom: 0">
-            <n-input
-              v-model:value="ipFilter"
-              placeholder="如 203.0.113.10 或 2001:db8::1"
-              clearable
-              @keyup.enter="handleQuery"
-            />
-          </n-form-item>
-        </n-grid-item>
-      </n-grid>
-    </n-card>
+    <div v-if="sources.length > 0" class="filter-sticky">
+      <n-card size="small" style="margin-bottom: 12px">
+        <n-grid :cols="24" :x-gap="12" :y-gap="8">
+          <n-grid-item :span="6">
+            <n-form-item label="日志源" style="margin-bottom: 0">
+              <n-select
+                v-model:value="sourceId"
+                :options="sourceOptions"
+                :loading="sourcesLoading"
+                placeholder="选择 ALB 日志源"
+                style="width: 100%"
+              />
+            </n-form-item>
+          </n-grid-item>
+          <n-grid-item :span="10">
+            <n-form-item label="时间范围（UTC 日志，界面按本地时间显示，最多 7 天）" style="margin-bottom: 0">
+              <n-date-picker
+                v-model:value="range"
+                type="datetimerange"
+                :shortcuts="rangeShortcuts"
+                clearable
+                style="width: 100%"
+              />
+            </n-form-item>
+          </n-grid-item>
+          <n-grid-item :span="8">
+            <n-form-item label="IP 筛选（精确匹配，可留空）" style="margin-bottom: 0">
+              <n-input
+                v-model:value="ipFilter"
+                placeholder="如 203.0.113.10 或 2001:db8::1"
+                clearable
+                @keyup.enter="handleQuery"
+              />
+            </n-form-item>
+          </n-grid-item>
+        </n-grid>
+        <div class="filter-actions">
+          <n-text v-if="appliedText" depth="3" style="font-size: 12px">{{ appliedText }}</n-text>
+          <n-text v-else depth="3" style="font-size: 12px">选择条件后点击查询（单次最多 7 天）</n-text>
+          <n-space>
+            <n-button size="small" :disabled="loading" @click="handleReset">重置</n-button>
+            <n-button size="small" type="primary" :loading="loading" @click="handleQuery">查询</n-button>
+            <n-button size="small" :loading="exporting" @click="handleExport()">导出 CSV</n-button>
+          </n-space>
+        </div>
+      </n-card>
+    </div>
 
     <n-empty
       v-if="!sourcesLoading && sources.length === 0"
@@ -61,12 +71,23 @@
         {{ truncationText }}
       </n-alert>
 
-      <n-descriptions v-if="summary" :column="4" size="small" bordered style="margin-bottom: 12px">
-        <n-descriptions-item label="扫描对象">{{ summary.scanned_objects }}</n-descriptions-item>
-        <n-descriptions-item label="扫描行数">{{ formatNumber(summary.scanned_lines) }}</n-descriptions-item>
-        <n-descriptions-item label="匹配请求">{{ formatNumber(summary.matched_requests) }}</n-descriptions-item>
-        <n-descriptions-item label="跳过异常行">{{ formatNumber(summary.skipped_lines) }}</n-descriptions-item>
-      </n-descriptions>
+      <n-grid v-if="summary" :cols="5" :x-gap="12" :y-gap="12" style="margin-bottom: 12px">
+        <n-grid-item>
+          <n-card size="small"><n-statistic label="独立 IP" :value="formatNumber(ipPagination.itemCount)" /></n-card>
+        </n-grid-item>
+        <n-grid-item>
+          <n-card size="small"><n-statistic label="匹配请求" :value="formatNumber(summary.matched_requests)" /></n-card>
+        </n-grid-item>
+        <n-grid-item>
+          <n-card size="small"><n-statistic label="扫描对象" :value="formatNumber(summary.scanned_objects)" /></n-card>
+        </n-grid-item>
+        <n-grid-item>
+          <n-card size="small"><n-statistic label="扫描行数" :value="formatNumber(summary.scanned_lines)" /></n-card>
+        </n-grid-item>
+        <n-grid-item>
+          <n-card size="small"><n-statistic label="跳过异常行" :value="formatNumber(summary.skipped_lines)" /></n-card>
+        </n-grid-item>
+      </n-grid>
 
       <n-data-table
         remote
@@ -74,6 +95,7 @@
         :data="ips"
         :loading="loading"
         :pagination="ipPagination"
+        :row-props="ipRowProps"
         :row-key="(r: AlbLogIpItem) => r.ip"
         size="small"
         @update:page="handleIpPageChange"
@@ -83,9 +105,13 @@
 
     <n-drawer v-model:show="showUris" :width="860">
       <n-drawer-content :title="`IP ${uriIp} 的 URI 访问明细`" closable>
-        <n-space justify="space-between" align="center" style="margin-bottom: 12px">
+        <n-space justify="space-between" align="center" :wrap="true" style="margin-bottom: 12px">
           <n-text depth="3">按 URI 聚合，按请求数降序</n-text>
-          <n-button size="small" :loading="exporting" @click="handleExport(uriIp)">导出该 IP 明细 CSV</n-button>
+          <n-space>
+            <n-button size="small" @click="copyUriIp">复制 IP</n-button>
+            <n-button size="small" @click="filterByUriIp">仅看此 IP</n-button>
+            <n-button size="small" :loading="exporting" @click="handleExport(uriIp)">导出该 IP 明细 CSV</n-button>
+          </n-space>
         </n-space>
         <n-data-table
           remote
@@ -178,9 +204,9 @@
 <script setup lang="ts">
 import { computed, h, onMounted, reactive, ref } from 'vue'
 import {
-  NAlert, NButton, NCard, NDataTable, NDatePicker, NDescriptions, NDescriptionsItem,
+  NAlert, NButton, NCard, NDataTable, NDatePicker,
   NDivider, NDrawer, NDrawerContent, NEmpty, NForm, NFormItem, NGrid, NGridItem,
-  NH3, NInput, NModal, NSelect, NSpace, NText, useDialog, useMessage,
+  NH3, NInput, NModal, NSelect, NSpace, NStatistic, NText, useDialog, useMessage,
 } from 'naive-ui'
 import type { DataTableColumn } from 'naive-ui'
 import {
@@ -271,6 +297,16 @@ const truncationText = computed(() => {
   return `由于${reasons || '数据量限制'}，当前结果可能不完整，请缩小时间范围、细化 S3 前缀或按 IP 筛选。`
 })
 
+const appliedText = computed(() => {
+  const query = activeQuery.value
+  if (!query) return ''
+  const source = sources.value.find((item) => item.id === query.source_id)
+  const format = (value: string) => new Date(value).toLocaleString('zh-CN', {
+    month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+  })
+  return `已应用：${source?.name || `#${query.source_id}`} · ${format(query.start)} ~ ${format(query.end)} · IP：${query.ip || '全部'}`
+})
+
 function formatNumber(value: number): string {
   return Number(value || 0).toLocaleString('zh-CN')
 }
@@ -354,6 +390,28 @@ async function handleQuery() {
   await fetchIps(1)
 }
 
+function handleReset() {
+  const current = Date.now()
+  range.value = [current - 24 * 3600 * 1000, current]
+  ipFilter.value = ''
+  if (sourceId.value !== null) {
+    void handleQuery()
+  } else {
+    message.warning('请先配置并选择 ALB 日志源')
+  }
+}
+
+function ipRowProps(row: AlbLogIpItem) {
+  return {
+    style: 'cursor: pointer;',
+    onClick: (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('button, a')) return
+      openUris(row)
+    },
+  }
+}
+
 function handleIpPageChange(page: number) {
   ipPagination.page = page
   void fetchIps(page)
@@ -404,6 +462,22 @@ function openUris(row: AlbLogIpItem) {
 function handleUriPageChange(page: number) {
   uriPagination.page = page
   void fetchUris(page)
+}
+
+async function copyUriIp() {
+  try {
+    await navigator.clipboard.writeText(uriIp.value)
+    message.success('IP 已复制')
+  } catch (_e) {
+    message.warning('复制失败，请手动复制')
+  }
+}
+
+function filterByUriIp() {
+  if (!uriIp.value) return
+  ipFilter.value = uriIp.value
+  showUris.value = false
+  void handleQuery()
 }
 
 const ipColumns: DataTableColumn<AlbLogIpItem>[] = [
@@ -699,3 +773,27 @@ onMounted(async () => {
   }
 })
 </script>
+
+<style scoped>
+.filter-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  padding-top: 2px;
+}
+
+.filter-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+@media (max-width: 900px) {
+  .filter-actions {
+    justify-content: flex-start;
+  }
+}
+</style>
