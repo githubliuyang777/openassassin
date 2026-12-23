@@ -27,6 +27,7 @@ _MODULE_LABEL = {
     "notification-groups": "通知组",
     "notification-recipients": "通知对象",
     "baota": "证书维护平台",
+    "alb-logs": "ALB访问日志",
     "notifications": "消息通知",
     "network": "网络测试",
     "auth": "认证",

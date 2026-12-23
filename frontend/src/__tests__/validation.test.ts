@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  buildAwsCredentialValue,
+  checkAwsRegion,
   checkDingTalkSecret,
   checkDingTalkWebhook,
   checkDigits6,
@@ -8,6 +10,7 @@ import {
   checkEmail,
   checkEnvKey,
   checkHost,
+  checkIpAddress,
   checkMonitorTarget,
   checkMultiline,
   checkName,
@@ -17,6 +20,8 @@ import {
   checkRecipientAddress,
   checkRecoveryCode,
   checkRepoUrl,
+  checkS3Bucket,
+  checkS3Prefix,
   checkSecretValue,
   checkStatusCodes,
   checkText,
@@ -145,5 +150,42 @@ describe('input validation helpers', () => {
     expect(checkNewPassword('密码12')).not.toBeNull()
     expect(checkNewPassword('a'.repeat(73))).not.toBeNull()
     expect(checkNewPassword('密'.repeat(25))).toContain('72')
+  })
+
+  it('validates ALB S3 source and AWS credential helpers', () => {
+    expect(checkS3Bucket(' my-alb-logs-bucket ')).toBeNull()
+    expect(checkS3Bucket('My-Bucket')).not.toBeNull()
+    expect(checkS3Bucket('a..b')).not.toBeNull()
+    expect(checkS3Bucket('192.168.1.1')).not.toBeNull()
+    expect(checkS3Bucket('ab')).not.toBeNull()
+
+    expect(checkS3Prefix('/AWSLogs/123/elasticloadbalancing/ap-southeast-1/')).toBeNull()
+    expect(checkS3Prefix('')).toBeNull()
+    expect(checkS3Prefix('a/../b')).not.toBeNull()
+    expect(checkS3Prefix('a//b')).not.toBeNull()
+    expect(checkS3Prefix('a b')).not.toBeNull()
+
+    expect(checkIpAddress(' 203.0.113.10 ')).toBeNull()
+    expect(checkIpAddress('2001:db8::1')).toBeNull()
+    expect(checkIpAddress('1.2.3.4/24')).not.toBeNull()
+    expect(checkIpAddress('1.2.3.4:80')).not.toBeNull()
+    expect(checkIpAddress('example.com')).not.toBeNull()
+
+    expect(checkAwsRegion(' ap-southeast-1 ')).toBeNull()
+    expect(checkAwsRegion('US-EAST-1')).toBeNull()
+    expect(checkAwsRegion('bad region')).not.toBeNull()
+    expect(checkAwsRegion('')).not.toBeNull()
+
+    const value = JSON.parse(buildAwsCredentialValue({
+      access_key_id: ' AKIA123 ',
+      secret_access_key: ' secret ',
+      region: 'ap-southeast-1',
+      session_token: '',
+    }))
+    expect(value).toEqual({
+      access_key_id: 'AKIA123',
+      secret_access_key: 'secret',
+      region: 'ap-southeast-1',
+    })
   })
 })

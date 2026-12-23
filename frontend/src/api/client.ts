@@ -45,9 +45,33 @@ function detailMessage(detail: unknown): string {
   return messages.join('；')
 }
 
+async function extractErrorDetail(data: unknown): Promise<unknown> {
+  if (typeof Blob !== 'undefined' && data instanceof Blob) {
+    try {
+      const text = await data.text()
+      if (!text) return ''
+      try {
+        const parsed = JSON.parse(text)
+        if (parsed && typeof parsed === 'object' && 'detail' in parsed) {
+          return (parsed as Record<string, unknown>).detail
+        }
+        return text
+      } catch {
+        return text.slice(0, 300)
+      }
+    } catch {
+      return undefined
+    }
+  }
+  if (data && typeof data === 'object' && 'detail' in data) {
+    return (data as Record<string, unknown>).detail
+  }
+  return data
+}
+
 api.interceptors.response.use(
   (res) => res,
-  (err) => {
+  async (err) => {
     const url = String(err.config?.url || '')
     const isAuthError = AUTH_401_PATHS.some((path) => url.startsWith(path))
     if (err.response?.status === 401 && !isAuthError) {
@@ -56,7 +80,8 @@ api.interceptors.response.use(
       auth.clearSession()
       router.push('/login')
     }
-    const msg = detailMessage(err.response?.data?.detail) || err.message || '网络错误'
+    const detail = await extractErrorDetail(err.response?.data)
+    const msg = detailMessage(detail) || err.message || '网络错误'
     const wrapped = new Error(msg) as Error & { response?: unknown; status?: number }
     wrapped.response = err.response
     wrapped.status = err.response?.status

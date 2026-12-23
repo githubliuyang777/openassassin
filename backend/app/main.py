@@ -13,7 +13,7 @@ from app.config import settings
 from app.database import engine, Base, SessionLocal
 from app.tracing import setup_tracing, shutdown_tracing
 from app.services.auth_service import get_or_create_admin
-from app.api import auth, scripts, credentials, executions, notifications, domains, domain_whois, hosts, network, audit_logs, subscriptions, alerts, notepads, site_monitors, notification_groups, notification_recipients, dingtalk, agents, overview, system, vulnerabilities, cert_providers, baota
+from app.api import auth, scripts, credentials, executions, notifications, domains, domain_whois, hosts, network, audit_logs, subscriptions, alerts, notepads, site_monitors, notification_groups, notification_recipients, dingtalk, agents, overview, system, vulnerabilities, cert_providers, baota, alb_logs
 
 logger = logging.getLogger(__name__)
 
@@ -533,6 +533,7 @@ app.include_router(system.router, prefix="/api/v1")
 app.include_router(vulnerabilities.router, prefix="/api/v1")
 app.include_router(cert_providers.router, prefix="/api/v1")
 app.include_router(baota.router, prefix="/api/v1")
+app.include_router(alb_logs.router, prefix="/api/v1")
 
 
 @app.get("/api/health")

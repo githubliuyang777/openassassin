@@ -63,6 +63,7 @@ kubectl apply -k k8s
 | 漏洞监控 | 登记组件/依赖包及版本，每日从 OSV/NVD 匹配已知漏洞，提示修复版本并汇总到顶部告警横幅 |
 | 域名证书 | 批量导入域名，SSL 证书到期监控与证书链/主机名严格校验；可按域名接入宝塔面板自动续签，预留其它平台扩展 |
 | 域名 WHOIS | 域名注册到期监控，告警开关 |
+| ALB 访问日志 | 配置多个 AWS S3 ALB 日志源（复用加密 AWS 凭证），按时间段与精确 IP 查询请求，查看 IP 汇总与单 IP 的 URI 访问明细，按筛选条件导出请求明细 CSV |
 | 网络测试 | TCP 端口连通性测试 |
 | 审计日志 | 记录所有管理员操作（操作者/时间/IP/详情），180 天保留 |
 | 链路追踪 | OpenTelemetry 采集 Ingress、前端代理、平台 API、脚本执行、站点巡检与外部调用；执行历史/审计日志深链到 Jaeger（K8s 内置） |
@@ -89,6 +90,14 @@ kubectl apply -k k8s
 - 密码、密钥值、脚本内容、记事本内容保持原文不改写（不 trim）；密码限制 bcrypt 72 字节上限；内容字段仅限制大小并拒绝非法控制字符。
 - 批量导入逐行 trim 并校验端口范围，非法行计入 `invalid`；存量历史数据无需迁移且仍可读取，仅在实际修改相关字段时要求格式合法。
 - 校验失败返回 422，`detail` 为可读中文消息（含 `errors` 字段定位），且不回显提交的敏感输入。
+
+### ALB 访问日志查询
+
+- 先在「密钥管理」新建类型为「AWS 凭证」的密钥（Access Key ID、Secret Access Key，可选 Session Token 和默认 Region），再进入「监控 → ALB 访问日志 → 管理日志源」添加日志源：选择 AWS 凭证、S3 桶所在区域、桶名和可选对象前缀（推荐填写到账号/区域目录，如 `AWSLogs/123456789012/elasticloadbalancing/ap-southeast-1/`）。
+- IAM 权限：读取桶内对象需要 `s3:ListBucket`（桶与前缀范围）和 `s3:GetObject`（桶/对象）；如桶使用 SSE-KMS 加密，还需相应 `kms:Decrypt` 权限。平台不提供自定义 S3 endpoint，只通过 AWS SDK 访问 S3。
+- 查询按 ALB 日志行内的 UTC 时间过滤（界面按本地时间选择，最多 7 天，默认最近 24 小时）；支持精确匹配单个 IPv4/IPv6，展示每个 IP 的请求数、独立 URI 数、4xx/5xx、发送字节与首末访问时间，点击可查看该 IP 的 URI 聚合明细（方法/URI/请求数/状态/流量/最后访问）。
+- 导出生成请求明细 CSV（时间、IP、方法、URI、查询串、协议、状态码、流量、处理耗时、User-Agent），使用 UTF-8 BOM 并防护表格公式注入。日志内容不落库，仅实时读取 S3；配置变更、连接测试和导出记录审计日志。
+- 同步扫描设置安全上限：单次最多 7 天、列举 10,000 个 key、处理 500 个对象、压缩 128MB、解压 512MB、扫描 200 万行；查询触及上限会返回截断警告，导出超过上限或 50,000 行会直接报错。遇到上限时请缩小时间范围、细化 S3 前缀或按 IP 筛选。
 
 ### 链路追踪
 
@@ -117,6 +126,7 @@ K8s 部署内置 Jaeger v2 接收 OTLP。后端 API、脚本执行、站点巡�
 | 认证 | JWT (python-jose + bcrypt) + TOTP (pyotp) | — |
 | 沙箱 | Docker SDK for Python | — |
 | 链路追踪 | OpenTelemetry SDK + Jaeger v2 (OTLP) | — |
+| AWS SDK | boto3 / botocore（S3 ALB 日志读取） | — |
 | 部署 | Docker Compose / Kubernetes (Kustomize) | — |
 
 ## 目录结构
@@ -134,17 +144,17 @@ openassassin/
 │   │   ├── api/                    # REST 路由
 │   │   ├── services/               # 业务逻辑 + 沙箱 + 加密 + 邮件
 │   │   └── middleware/             # JWT Bearer 鉴权
-│   ├── tests/                      # pytest 测试 (428 用例)
+│   ├── tests/                      # pytest 测试 (445 用例)
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
 │   │   ├── router/                 # Vue Router + beforeEach 守卫
 │   │   ├── stores/                 # Pinia 状态管理
 │   │   ├── api/                    # Axios client + 模块 API
-│   │   ├── views/                  # 页面组件 (19 个)
+│   │   ├── views/                  # 页面组件 (20 个)
 │   │   ├── layouts/                # MainLayout (侧边栏 + 顶栏)
 │   │   ├── utils/                  # 输入格式校验工具
-│   │   └── __tests__/              # vitest 测试 (57 用例)
+│   │   └── __tests__/              # vitest 测试 (62 用例)
 │   └── package.json
 ├── tests/
 │   └── smoke.sh                    # curl 冒烟测试
