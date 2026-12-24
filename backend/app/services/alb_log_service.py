@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 # shortcut: 同步顺序扫描 S3 日志（≤7 天、对象/字节/行数上限），日志量增大后升级为异步任务/Athena。
 MAX_RANGE_DAYS = 7
 MAX_LISTED_KEYS = 10_000
-MAX_OBJECTS = 500
+MAX_OBJECTS = 2000
 MAX_COMPRESSED_BYTES = 128 * 1024 * 1024
 MAX_DECOMPRESSED_BYTES = 512 * 1024 * 1024
 MAX_LINE_LENGTH = 16 * 1024
@@ -36,7 +36,10 @@ _MAX_FIELD_LENGTH = 2048
 _MAX_USER_AGENT_LENGTH = 1024
 
 _DATE_PATH_RE = re.compile(r"(?:^|/)(\d{4})/(\d{2})/(\d{2})/")
+_KEY_TS_RE = re.compile(r"_(\d{8}T\d{4}(?:\d{2})?[Zz])_")
+_ALB_REGION_PREFIX_RE = re.compile(r"(?:^|/)elasticloadbalancing/[A-Za-z0-9-]+$")
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_KEY_TS_BUFFER = timedelta(minutes=15)
 
 _LIMIT_LABELS = {
     "listed_keys": "列举对象数量超过限制",
@@ -377,6 +380,41 @@ def _key_date(key: str) -> date | None:
         return None
 
 
+def _key_timestamp(key: str) -> datetime | None:
+    match = _KEY_TS_RE.search(key)
+    if not match:
+        return None
+    raw = match.group(1).upper()
+    for fmt in ("%Y%m%dT%H%MZ", "%Y%m%dT%H%M%SZ"):
+        try:
+            return datetime.strptime(raw, fmt).replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+    return None
+
+
+def _is_alb_log_key(key: str) -> bool:
+    lower = key.lower()
+    return lower.endswith(".log") or lower.endswith(".log.gz")
+
+
+def _list_prefixes(
+    source: AlbLogSource, start_dt: datetime, end_dt: datetime
+) -> list[str]:
+    base = source.prefix or ""
+    if base and _ALB_REGION_PREFIX_RE.search(base):
+        # 标准 ALB 路径为 .../elasticloadbalancing/<region>/YYYY/MM/DD/，
+        # 按日期列举避免扫描历史对象；日期前后各放宽 1 天兼容边界时区/延迟。
+        prefixes: list[str] = []
+        current = start_dt.date() - timedelta(days=1)
+        last = end_dt.date() + timedelta(days=1)
+        while current <= last:
+            prefixes.append(f"{base}/{current:%Y/%m/%d}/")
+            current += timedelta(days=1)
+        return prefixes
+    return [base]
+
+
 def _list_objects(
     client,
     source: AlbLogSource,
@@ -384,50 +422,58 @@ def _list_objects(
     end_dt: datetime,
     summary: _ScanSummary,
 ) -> list[tuple[str, int]]:
-    min_date = start_dt.date() - timedelta(days=1)
-    max_date = end_dt.date() + timedelta(days=1)
+    window_start = start_dt - _KEY_TS_BUFFER
+    window_end = end_dt + _KEY_TS_BUFFER
+    start_date = start_dt.date()
+    end_date = end_dt.date()
     candidates: list[tuple[str, int]] = []
-    token: str | None = None
     listed = 0
-    while True:
-        kwargs = {
-            "Bucket": source.bucket,
-            "Prefix": source.prefix or "",
-            "MaxKeys": 1000,
-        }
-        if token:
-            kwargs["ContinuationToken"] = token
-        try:
-            resp = client.list_objects_v2(**kwargs)
-        except Exception as exc:
-            raise to_aws_error(exc) from exc
-        for obj in resp.get("Contents") or []:
-            listed += 1
-            if listed > MAX_LISTED_KEYS:
-                summary.mark("listed_keys")
-                return candidates
-            key = str(obj.get("Key") or "")
-            if not key or key.endswith("/"):
-                continue
-            size = obj.get("Size")
+    for prefix in _list_prefixes(source, start_dt, end_dt):
+        token: str | None = None
+        while True:
+            kwargs = {
+                "Bucket": source.bucket,
+                "Prefix": prefix,
+                "MaxKeys": 1000,
+            }
+            if token:
+                kwargs["ContinuationToken"] = token
             try:
-                size = int(size or 0)
-            except (TypeError, ValueError):
-                size = 0
-            if size <= 0:
-                continue
-            key_date = _key_date(key)
-            if key_date is not None and not (min_date <= key_date <= max_date):
-                continue
-            if len(candidates) >= MAX_OBJECTS:
-                summary.mark("objects")
-                return candidates
-            candidates.append((key, size))
-        if not resp.get("IsTruncated"):
-            break
-        token = resp.get("NextContinuationToken")
-        if not token:
-            break
+                resp = client.list_objects_v2(**kwargs)
+            except Exception as exc:
+                raise to_aws_error(exc) from exc
+            for obj in resp.get("Contents") or []:
+                listed += 1
+                if listed > MAX_LISTED_KEYS:
+                    summary.mark("listed_keys")
+                    return candidates
+                key = str(obj.get("Key") or "")
+                if not key or key.endswith("/") or not _is_alb_log_key(key):
+                    continue
+                size = obj.get("Size")
+                try:
+                    size = int(size or 0)
+                except (TypeError, ValueError):
+                    size = 0
+                if size <= 0:
+                    continue
+                key_ts = _key_timestamp(key)
+                if key_ts is not None:
+                    if not (window_start <= key_ts <= window_end):
+                        continue
+                else:
+                    key_date = _key_date(key)
+                    if key_date is not None and not (start_date <= key_date <= end_date):
+                        continue
+                if len(candidates) >= MAX_OBJECTS:
+                    summary.mark("objects")
+                    return candidates
+                candidates.append((key, size))
+            if not resp.get("IsTruncated"):
+                break
+            token = resp.get("NextContinuationToken")
+            if not token:
+                break
     return candidates
 
 
