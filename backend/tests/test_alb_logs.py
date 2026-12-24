@@ -9,7 +9,7 @@ import pytest
 from botocore.exceptions import ClientError
 
 from app.models.user import User
-from app.services import alb_log_service
+from app.services import alb_log_service, ip_location_service
 from app.services.auth_service import create_token, hash_password
 from app.schemas import validators as v
 
@@ -21,8 +21,10 @@ def _ts(value: str) -> datetime:
 @pytest.fixture(autouse=True)
 def _clear_alb_log_cache():
     alb_log_service.clear_cache()
+    ip_location_service.clear_cache()
     yield
     alb_log_service.clear_cache()
+    ip_location_service.clear_cache()
 
 
 def _line(
@@ -695,6 +697,53 @@ class TestAlbLogQueryAndExport:
         assert [call[1] for call in fake.get_calls] == valid_keys
         assert data["items"][0]["ip"] == "203.0.113.10"
         assert data["items"][0]["requests"] == 2
+
+    def test_query_ips_includes_ip_location(self, client, auth_headers, monkeypatch):
+        lines = "\n".join([
+            _line("2026-01-01T00:10:00Z", "8.8.8.8:1234", "GET /public HTTP/1.1"),
+            _line("2026-01-01T00:11:00Z", "10.0.0.5:2345", "GET /private HTTP/1.1"),
+        ])
+        source_id, _ = self._setup(
+            client, auth_headers, monkeypatch,
+            {"logs/2026/01/01/a.log": lines.encode()},
+        )
+        calls = []
+
+        class FakeResponse:
+            def __init__(self, payload):
+                self._data = json.dumps(payload).encode("utf-8")
+
+            def read(self):
+                return self._data
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def fake_urlopen(req, timeout=0):
+            calls.append(json.loads(req.data.decode()))
+            return FakeResponse([{
+                "status": "success", "query": "8.8.8.8",
+                "country": "美国", "regionName": "加利福尼亚州", "city": "山景城",
+            }])
+
+        monkeypatch.setattr(ip_location_service, "urlopen", fake_urlopen)
+        resp = client.get(
+            "/api/v1/alb-logs/ips", params=self._params(source_id), headers=auth_headers
+        )
+        assert resp.status_code == 200, resp.text
+        items = {item["ip"]: item for item in resp.json()["items"]}
+        assert items["8.8.8.8"]["ip_location"] == "美国 加利福尼亚州 山景城"
+        assert items["10.0.0.5"]["ip_location"] == "内网"
+        assert calls == [["8.8.8.8"]]
+
+        cached = client.get(
+            "/api/v1/alb-logs/ips", params=self._params(source_id), headers=auth_headers
+        )
+        assert cached.status_code == 200
+        assert calls == [["8.8.8.8"]]
 
     def test_query_cache_reuses_scan_for_pagination_and_uris(self, client, auth_headers, monkeypatch):
         lines = []

@@ -493,6 +493,7 @@ function filterByUriIp() {
 
 const ipColumns: DataTableColumn<AlbLogIpItem>[] = [
   { title: 'IP', key: 'ip', width: 150, ellipsis: { tooltip: true } },
+  { title: '归属地', key: 'ip_location', width: 150, ellipsis: { tooltip: true }, render: (r) => r.ip_location || '-' },
   { title: '请求数', key: 'requests', width: 90, render: (r) => formatNumber(r.requests) },
   { title: '独立 URI', key: 'distinct_uris', width: 90, render: (r) => formatNumber(r.distinct_uris) },
   { title: '4xx', key: 'status_4xx', width: 70, render: (r) => r.status_4xx || '-' },

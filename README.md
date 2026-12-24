@@ -63,7 +63,7 @@ kubectl apply -k k8s
 | 漏洞监控 | 登记组件/依赖包及版本，每日从 OSV/NVD 匹配已知漏洞，提示修复版本并汇总到顶部告警横幅 |
 | 域名证书 | 批量导入域名，SSL 证书到期监控与证书链/主机名严格校验；可按域名接入宝塔面板自动续签，预留其它平台扩展 |
 | 域名 WHOIS | 域名注册到期监控，告警开关 |
-| ALB 访问日志 | 配置多个 AWS S3 ALB 日志源（复用加密 AWS 凭证），按时间段与精确 IP 查询请求，查看 IP 汇总与单 IP 的 URI 访问明细，按筛选条件导出请求明细 CSV |
+| ALB 访问日志 | 配置多个 AWS S3 ALB 日志源（复用加密 AWS 凭证），按时间段与精确 IP 查询请求，查看 IP 汇总（含 IP 归属地）与单 IP 的 URI 访问明细，按筛选条件导出请求明细 CSV |
 | 网络测试 | TCP 端口连通性测试 |
 | 审计日志 | 记录所有管理员操作（操作者/时间/IP/详情），180 天保留 |
 | 链路追踪 | OpenTelemetry 采集 Ingress、前端代理、平台 API、脚本执行、站点巡检与外部调用；执行历史/审计日志深链到 Jaeger（K8s 内置） |
@@ -97,6 +97,7 @@ kubectl apply -k k8s
 - IAM 权限：读取桶内对象需要 `s3:ListBucket`（桶与前缀范围）和 `s3:GetObject`（桶/对象）；如桶使用 SSE-KMS 加密，还需相应 `kms:Decrypt` 权限。平台不提供自定义 S3 endpoint，只通过 AWS SDK 访问 S3。
 - 查询按 ALB 日志行内的 UTC 时间过滤（界面按本地时间选择，最多 7 天，默认最近 24 小时）；支持精确匹配单个 IPv4/IPv6，展示每个 IP 的请求数、独立 URI 数、4xx/5xx、发送字节与首末访问时间，点击可查看该 IP 的 URI 聚合明细（方法/URI/请求数/状态/流量/最后访问）。
 - 进入页面不会自动查询，需选择日志源/时间范围/IP 后点击「查询」执行（「重置」仅清空条件与结果）。查询结果在后端进程内缓存 5 分钟（LRU 最多 8 个查询，单副本部署），IP 翻页、仅看该 IP、URI 明细及翻页直接复用缓存，避免重复扫描 S3；修改或删除日志源会清理该日志源缓存，导出仍实时扫描 S3。
+- IP 汇总表展示「归属地」列：本机/内网/保留地址由本地判断，不上传第三方；公网 IP 仅针对当前页（每批最多 100 个）批量请求 `IP_GEOLOCATION_API_URL`（默认为 `ip-api.com` 兼容批量接口，结果进程内缓存 24 小时，失败结果短暂缓存 60 秒并在 60 秒内熔断避免重复等待）。该查询会将当前页公网客户端 IP 发送至配置的第三方接口，可通过 `IP_GEOLOCATION_ENABLED=false` 关闭（公网显示“未启用”）或指向自建兼容代理；查询失败不影响日志查询结果，显示“未知”。
 - 导出生成请求明细 CSV（时间、IP、方法、URI、查询串、协议、状态码、流量、处理耗时、User-Agent），使用 UTF-8 BOM 并防护表格公式注入。日志内容不落库，仅实时读取 S3；配置变更、连接测试和导出记录审计日志。
 - 同步扫描设置安全上限：单次最多 7 天、列举 10,000 个 key、处理 2,000 个对象、压缩 128MB、解压 512MB、扫描 200 万行；仅读取 `.log`/`.log.gz` 对象，并按标准 ALB 文件名时间戳（±15 分钟）与日期目录筛选目标文件；查询触及上限会返回截断警告，导出超过上限或 50,000 行会直接报错。遇到上限时请缩小时间范围、细化 S3 前缀或按 IP 筛选。
 
@@ -145,7 +146,7 @@ openassassin/
 │   │   ├── api/                    # REST 路由
 │   │   ├── services/               # 业务逻辑 + 沙箱 + 加密 + 邮件
 │   │   └── middleware/             # JWT Bearer 鉴权
-│   ├── tests/                      # pytest 测试 (450 用例)
+│   ├── tests/                      # pytest 测试 (455 用例)
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
@@ -210,6 +211,9 @@ openassassin/
 | `AUDIT_ENABLED` | `true` | 是否启用审计日志 |
 | `AUDIT_LOG_RETENTION_DAYS` | `180` | 审计日志保留天数 |
 | `AUDIT_IP_SOURCE` | `direct` | 审计 IP 来源: direct / forwarded / header 名 |
+| `IP_GEOLOCATION_ENABLED` | `true` | ALB 访问日志公网 IP 归属地查询开关；设为 `false` 时仅显示本机/内网/保留地址，公网显示“未启用” |
+| `IP_GEOLOCATION_API_URL` | `http://ip-api.com/batch?lang=zh-CN&fields=status,message,country,regionName,city,query` | 公网 IP 批量归属地接口（ip-api 兼容格式，可指向自建代理） |
+| `IP_GEOLOCATION_TIMEOUT_SECONDS` | `3` | 归属地查询超时时间 (秒) |
 | `TRACING_ENABLED` | `false` | 是否启用 OpenTelemetry 链路追踪；K8s 清单默认开启 |
 | `TRACING_UI_URL` | — | 浏览器可访问的 Jaeger UI 地址（如 `https://jaeger.example.com`），留空则不显示链路链接 |
 | `OTEL_SERVICE_NAME` | `openassassin-backend` | 上报的 service.name |

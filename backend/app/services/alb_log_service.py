@@ -22,6 +22,7 @@ from app.models.credential import Credential
 from app.schemas.alb_log import _utc_iso
 from app.schemas.validators import clean_ip_address, clean_time_range
 from app.services.aws_service import AwsError, get_boto3_session, get_s3_client, to_aws_error
+from app.services.ip_location_service import resolve_locations
 
 logger = logging.getLogger(__name__)
 
@@ -788,12 +789,18 @@ def _uri_items_for(entry: dict, ip_filter: str) -> list[dict]:
 def _paged_ips(summary: dict, items: list[dict], page: int, page_size: int) -> dict:
     total = len(items)
     start_idx = (page - 1) * page_size
+    page_items = items[start_idx:start_idx + page_size]
+    locations = resolve_locations(item["ip"] for item in page_items) if page_items else {}
+    enriched = [
+        {**item, "ip_location": locations.get(item["ip"], "")}
+        for item in page_items
+    ]
     return {
         "summary": summary,
         "total": total,
         "page": page,
         "page_size": page_size,
-        "items": items[start_idx:start_idx + page_size],
+        "items": enriched,
     }
 
 
