@@ -7,6 +7,9 @@ import io
 import logging
 import re
 import shlex
+import threading
+import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Callable, Iterator
@@ -32,6 +35,8 @@ MAX_LINE_LENGTH = 16 * 1024
 MAX_LINES_SCANNED = 2_000_000
 EXPORT_MAX_ROWS = 50_000
 MAX_URI_GROUPS = 200_000
+_CACHE_TTL_SECONDS = 300
+_CACHE_MAX_ENTRIES = 8
 _MAX_FIELD_LENGTH = 2048
 _MAX_USER_AGENT_LENGTH = 1024
 
@@ -115,6 +120,76 @@ class _ScanSummary:
         }
 
 
+# ── Query cache (in-process, single replica) ─────────────────────────────────
+# shortcut: 查询结果仅缓存在当前进程内存（TTL 5 分钟、LRU 8 条），多副本部署需改为共享缓存。
+_cache_lock = threading.RLock()
+_cache: OrderedDict[tuple, dict] = OrderedDict()
+
+
+def clear_cache() -> None:
+    with _cache_lock:
+        _cache.clear()
+
+
+def _cache_key(
+    source: AlbLogSource,
+    start_dt: datetime,
+    end_dt: datetime,
+    ip_filter: str | None,
+) -> tuple:
+    return (
+        source.id,
+        source.region,
+        source.bucket,
+        source.prefix or "",
+        source.credential_id,
+        _utc_iso(start_dt),
+        _utc_iso(end_dt),
+        ip_filter,
+    )
+
+
+def _cache_get(key: tuple) -> dict | None:
+    now = time.monotonic()
+    with _cache_lock:
+        entry = _cache.get(key)
+        if entry is None:
+            return None
+        if now - entry["created"] > _CACHE_TTL_SECONDS:
+            _cache.pop(key, None)
+            return None
+        _cache.move_to_end(key)
+        return entry
+
+
+def _cache_set(
+    key: tuple,
+    summary: dict,
+    ip_items: list[dict],
+    uri_groups: dict[str, dict[tuple[str, str], dict]],
+) -> dict:
+    entry = {
+        "created": time.monotonic(),
+        "summary": summary,
+        "ips": ip_items,
+        "ip_lookup": {item["ip"]: item for item in ip_items},
+        "uri_groups": uri_groups,
+        "uri_items": {},
+    }
+    with _cache_lock:
+        _cache[key] = entry
+        _cache.move_to_end(key)
+        while len(_cache) > _CACHE_MAX_ENTRIES:
+            _cache.popitem(last=False)
+    return entry
+
+
+def _invalidate_source_cache(source_id: int) -> None:
+    with _cache_lock:
+        for key in [k for k in _cache if k[0] == source_id]:
+            _cache.pop(key, None)
+
+
 # ── Source CRUD ───────────────────────────────────────────────────────────────
 
 def _source_dict(source: AlbLogSource, credential_name: str = "") -> dict:
@@ -176,6 +251,7 @@ def update_source(db: Session, source_id: int, data) -> dict:
             setattr(source, field, value)
     db.commit()
     db.refresh(source)
+    _invalidate_source_cache(source_id)
     cred = db.query(Credential).filter(Credential.id == source.credential_id).first()
     return _source_dict(source, cred.name if cred else "")
 
@@ -186,6 +262,7 @@ def delete_source(db: Session, source_id: int) -> None:
         raise AlbLogSourceNotFoundError("ALB 日志源不存在")
     db.delete(source)
     db.commit()
+    _invalidate_source_cache(source_id)
 
 
 # ── ALB parser ────────────────────────────────────────────────────────────────
@@ -662,6 +739,79 @@ def _scan_inputs(
     return start_dt, end_dt, normalized_ip
 
 
+def _ip_item(client_ip: str, bucket: dict, distinct_uris: int) -> dict:
+    return {
+        "ip": client_ip,
+        "distinct_uris": distinct_uris,
+        **{k: bucket[k] for k in (
+            "requests", "status_2xx", "status_3xx", "status_4xx",
+            "status_5xx", "status_other", "bytes_sent",
+        )},
+        "first_seen": _utc_iso(bucket["first_seen"]) if bucket["first_seen"] else None,
+        "last_seen": _utc_iso(bucket["last_seen"]) if bucket["last_seen"] else None,
+    }
+
+
+def _uri_item(method: str, uri: str, bucket: dict) -> dict:
+    return {
+        "method": method,
+        "uri": uri,
+        **{k: bucket[k] for k in (
+            "requests", "status_2xx", "status_3xx", "status_4xx",
+            "status_5xx", "status_other", "bytes_sent",
+        )},
+        "first_seen": _utc_iso(bucket["first_seen"]) if bucket["first_seen"] else None,
+        "last_seen": _utc_iso(bucket["last_seen"]) if bucket["last_seen"] else None,
+    }
+
+
+def _sorted_ip_items(stats: dict[str, dict], uri_groups: dict[str, dict]) -> list[dict]:
+    items = [
+        _ip_item(client_ip, bucket, len(uri_groups.get(client_ip, {})))
+        for client_ip, bucket in stats.items()
+    ]
+    items.sort(key=lambda item: (-item["requests"], -item["bytes_sent"], item["ip"]))
+    return items
+
+
+def _uri_items_for(entry: dict, ip_filter: str) -> list[dict]:
+    with _cache_lock:
+        items = entry["uri_items"].get(ip_filter)
+        if items is None:
+            groups = entry["uri_groups"].get(ip_filter) or {}
+            items = [_uri_item(method, uri, bucket) for (method, uri), bucket in groups.items()]
+            items.sort(key=lambda item: (-item["requests"], -item["bytes_sent"], item["uri"]))
+            entry["uri_items"][ip_filter] = items
+        return items
+
+
+def _paged_ips(summary: dict, items: list[dict], page: int, page_size: int) -> dict:
+    total = len(items)
+    start_idx = (page - 1) * page_size
+    return {
+        "summary": summary,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "items": items[start_idx:start_idx + page_size],
+    }
+
+
+def _paged_uris(
+    summary: dict, ip_filter: str, items: list[dict], page: int, page_size: int
+) -> dict:
+    total = len(items)
+    start_idx = (page - 1) * page_size
+    return {
+        "summary": summary,
+        "ip": ip_filter,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "items": items[start_idx:start_idx + page_size],
+    }
+
+
 def query_ips(
     db: Session,
     source_id: int,
@@ -675,52 +825,49 @@ def query_ips(
 ) -> dict:
     source = _source_or_error(db, source_id)
     start_dt, end_dt, ip_filter = _scan_inputs(start, end, ip)
+    cache_key = _cache_key(source, start_dt, end_dt, ip_filter)
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return _paged_ips(cached["summary"], cached["ips"], page, page_size)
+    if ip_filter is not None:
+        unfiltered = _cache_get(_cache_key(source, start_dt, end_dt, None))
+        if unfiltered is not None:
+            item = unfiltered["ip_lookup"].get(ip_filter)
+            items = [item] if item else []
+            summary = dict(unfiltered["summary"])
+            summary["matched_requests"] = item["requests"] if item else 0
+            return _paged_ips(summary, items, page, page_size)
+
     stats: dict[str, dict] = {}
-    uri_sets: dict[str, set[str]] = {}
-    tracked_uris = 0
+    uri_groups_by_ip: dict[str, dict[tuple[str, str], dict]] = {}
+    total_uri_groups = 0
 
     def on_entry(entry: AlbLogEntry) -> None:
-        nonlocal tracked_uris
+        nonlocal total_uri_groups
         bucket = stats.get(entry.client_ip)
         if bucket is None:
             if len(stats) >= MAX_URI_GROUPS:
                 raise _ScanAbort("result_limit")
             bucket = _new_bucket()
             stats[entry.client_ip] = bucket
-            uri_sets[entry.client_ip] = set()
-        uri_set = uri_sets[entry.client_ip]
-        if entry.uri not in uri_set:
-            if tracked_uris >= MAX_URI_GROUPS:
+            uri_groups_by_ip[entry.client_ip] = {}
+        groups = uri_groups_by_ip[entry.client_ip]
+        uri_key = (entry.method, entry.uri)
+        if uri_key not in groups:
+            if total_uri_groups >= MAX_URI_GROUPS:
                 raise _ScanAbort("result_limit")
-            uri_set.add(entry.uri)
-            tracked_uris += 1
+            groups[uri_key] = _new_bucket()
+            total_uri_groups += 1
+        _bump(groups[uri_key], entry)
         _bump(bucket, entry)
 
     client = s3_client or _build_s3_client(db, source)
     with tracing.job_span("alb_logs.query", {"alb_logs.source_id": source_id, "alb_logs.kind": "ips"}):
         summary = _scan(source, start_dt, end_dt, ip_filter, client, on_entry)
-    items = []
-    for client_ip, bucket in stats.items():
-        items.append({
-            "ip": client_ip,
-            "distinct_uris": len(uri_sets[client_ip]),
-            **{k: bucket[k] for k in (
-                "requests", "status_2xx", "status_3xx", "status_4xx",
-                "status_5xx", "status_other", "bytes_sent",
-            )},
-            "first_seen": _utc_iso(bucket["first_seen"]) if bucket["first_seen"] else None,
-            "last_seen": _utc_iso(bucket["last_seen"]) if bucket["last_seen"] else None,
-        })
-    items.sort(key=lambda item: (-item["requests"], -item["bytes_sent"], item["ip"]))
-    total = len(items)
-    start_idx = (page - 1) * page_size
-    return {
-        "summary": summary.as_dict(),
-        "total": total,
-        "page": page,
-        "page_size": page_size,
-        "items": items[start_idx:start_idx + page_size],
-    }
+    summary_dict = summary.as_dict()
+    items = _sorted_ip_items(stats, uri_groups_by_ip)
+    _cache_set(cache_key, summary_dict, items, uri_groups_by_ip)
+    return _paged_ips(summary_dict, items, page, page_size)
 
 
 def query_ip_uris(
@@ -738,44 +885,43 @@ def query_ip_uris(
     if not ip or not ip.strip():
         raise ValueError("IP 地址不能为空")
     start_dt, end_dt, ip_filter = _scan_inputs(start, end, ip)
-    stats: dict[tuple[str, str], dict] = {}
+    cache_key = _cache_key(source, start_dt, end_dt, ip_filter)
+    cached = _cache_get(cache_key)
+    if cached is None:
+        cached = _cache_get(_cache_key(source, start_dt, end_dt, None))
+    if cached is not None:
+        item = cached["ip_lookup"].get(ip_filter)
+        summary = dict(cached["summary"])
+        summary["matched_requests"] = item["requests"] if item else 0
+        items = _uri_items_for(cached, ip_filter)
+        return _paged_uris(summary, ip_filter, items, page, page_size)
+
+    groups: dict[tuple[str, str], dict] = {}
+    ip_bucket: dict | None = None
 
     def on_entry(entry: AlbLogEntry) -> None:
+        nonlocal ip_bucket
+        if ip_bucket is None:
+            ip_bucket = _new_bucket()
+        _bump(ip_bucket, entry)
         key = (entry.method, entry.uri)
-        bucket = stats.get(key)
+        bucket = groups.get(key)
         if bucket is None:
-            if len(stats) >= MAX_URI_GROUPS:
+            if len(groups) >= MAX_URI_GROUPS:
                 raise _ScanAbort("result_limit")
             bucket = _new_bucket()
-            stats[key] = bucket
+            groups[key] = bucket
         _bump(bucket, entry)
 
     client = s3_client or _build_s3_client(db, source)
     with tracing.job_span("alb_logs.query", {"alb_logs.source_id": source_id, "alb_logs.kind": "uris"}):
         summary = _scan(source, start_dt, end_dt, ip_filter, client, on_entry)
-    items = []
-    for (method, uri), bucket in stats.items():
-        items.append({
-            "method": method,
-            "uri": uri,
-            **{k: bucket[k] for k in (
-                "requests", "status_2xx", "status_3xx", "status_4xx",
-                "status_5xx", "status_other", "bytes_sent",
-            )},
-            "first_seen": _utc_iso(bucket["first_seen"]) if bucket["first_seen"] else None,
-            "last_seen": _utc_iso(bucket["last_seen"]) if bucket["last_seen"] else None,
-        })
-    items.sort(key=lambda item: (-item["requests"], -item["bytes_sent"], item["uri"]))
-    total = len(items)
-    start_idx = (page - 1) * page_size
-    return {
-        "summary": summary.as_dict(),
-        "ip": ip_filter,
-        "total": total,
-        "page": page,
-        "page_size": page_size,
-        "items": items[start_idx:start_idx + page_size],
-    }
+    summary_dict = summary.as_dict()
+    ip_items = [_ip_item(ip_filter, ip_bucket, len(groups))] if ip_bucket else []
+    uri_groups = {ip_filter: groups} if ip_bucket else {}
+    entry = _cache_set(cache_key, summary_dict, ip_items, uri_groups)
+    items = _uri_items_for(entry, ip_filter)
+    return _paged_uris(summary_dict, ip_filter, items, page, page_size)
 
 
 _CSV_HEADER = [
