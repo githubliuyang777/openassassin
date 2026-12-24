@@ -87,10 +87,20 @@ export const useAuthStore = defineStore('auth', () => {
     return res.data as { totp_enabled: boolean; backup_codes_remaining: number }
   }
 
+  let pendingMe: Promise<void> | null = null
+
   async function fetchMe() {
     if (!token.value) return
-    const res = await api.get('/auth/me')
-    user.value = res.data
+    if (pendingMe) return pendingMe
+    pendingMe = (async () => {
+      const res = await api.get('/auth/me')
+      user.value = res.data
+    })()
+    try {
+      await pendingMe
+    } finally {
+      pendingMe = null
+    }
   }
 
   return {
