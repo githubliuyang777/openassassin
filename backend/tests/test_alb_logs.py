@@ -207,6 +207,38 @@ class TestAlbParser:
         long_line = "x" * (alb_log_service.MAX_LINE_LENGTH + 1)
         assert alb_log_service.parse_alb_line(long_line) is None
 
+    def test_key_timestamp_and_alb_key_helpers(self):
+        assert alb_log_service._key_timestamp(
+            "123_elasticloadbalancing_ap-southeast-1_app.lb_20260101T0010Z_1.2.3.4_abc.log.gz"
+        ) == datetime(2026, 1, 1, 0, 10, tzinfo=timezone.utc)
+        assert alb_log_service._key_timestamp("x_20260101T001030Z_y.log") == datetime(
+            2026, 1, 1, 0, 10, 30, tzinfo=timezone.utc
+        )
+        assert alb_log_service._key_timestamp("no-timestamp.log") is None
+        assert alb_log_service._is_alb_log_key("a/b.log")
+        assert alb_log_service._is_alb_log_key("a/b.log.gz")
+        assert not alb_log_service._is_alb_log_key("a/b.json")
+        assert not alb_log_service._is_alb_log_key("ELBAccessLogTestFile")
+
+    def test_region_prefix_lists_only_relevant_date_dirs(self):
+        from types import SimpleNamespace
+        source = SimpleNamespace(
+            prefix="AWSLogs/123456789012/elasticloadbalancing/ap-southeast-1",
+            bucket="my-logs",
+        )
+        prefixes = alb_log_service._list_prefixes(
+            source, _ts("2026-01-01T00:00:00Z"), _ts("2026-01-01T01:00:00Z")
+        )
+        assert prefixes == [
+            "AWSLogs/123456789012/elasticloadbalancing/ap-southeast-1/2025/12/31/",
+            "AWSLogs/123456789012/elasticloadbalancing/ap-southeast-1/2026/01/01/",
+            "AWSLogs/123456789012/elasticloadbalancing/ap-southeast-1/2026/01/02/",
+        ]
+        source.prefix = "AWSLogs/"
+        assert alb_log_service._list_prefixes(
+            source, _ts("2026-01-01T00:00:00Z"), _ts("2026-01-01T01:00:00Z")
+        ) == ["AWSLogs/"]
+
 
 class TestAlbSourceAPI:
     def test_regions_and_auth(self, client, auth_headers):
@@ -543,7 +575,7 @@ class TestAlbLogQueryAndExport:
         assert export.status_code == 422
         assert "导出限制" in export.json()["detail"]
 
-        monkeypatch.setattr(alb_log_service, "MAX_OBJECTS", 500)
+        monkeypatch.setattr(alb_log_service, "MAX_OBJECTS", 2000)
         monkeypatch.setattr(alb_log_service, "EXPORT_MAX_ROWS", 1)
         too_many = client.post(
             "/api/v1/alb-logs/export",
@@ -616,6 +648,46 @@ class TestAlbLogQueryAndExport:
             },
             headers=auth_headers,
         ).status_code == 404
+
+    def test_object_timestamp_filter_prevents_false_truncation(self, client, auth_headers, monkeypatch):
+        monkeypatch.setattr(alb_log_service, "MAX_OBJECTS", 2)
+        objects = {}
+        for index in range(3):
+            key = (
+                "logs/2025/12/31/bulk-"
+                f"{index}_elasticloadbalancing_ap-southeast-1_app.lb_"
+                "20251231T2200Z_1.2.3.4_abc.log.gz"
+            )
+            objects[key] = gzip.compress(b"")
+        old_hour_key = (
+            "logs/2026/01/01/123_elasticloadbalancing_ap-southeast-1_app.lb_"
+            "20260101T0500Z_1.2.3.4_abc.log.gz"
+        )
+        objects[old_hour_key] = gzip.compress(
+            _line("2026-01-01T05:00:00Z", "198.51.100.9:1", "GET /late HTTP/1.1").encode()
+        )
+        valid_keys = [
+            "logs/2026/01/01/123_elasticloadbalancing_ap-southeast-1_app.lb_20260101T0010Z_1.2.3.4_abc.log.gz",
+            "logs/2026/01/01/123_elasticloadbalancing_ap-southeast-1_app.lb_20260101T0050Z_1.2.3.4_abc.log.gz",
+        ]
+        objects[valid_keys[0]] = gzip.compress(
+            _line("2026-01-01T00:10:00Z", "203.0.113.10:1", "GET /a HTTP/1.1").encode()
+        )
+        objects[valid_keys[1]] = gzip.compress(
+            _line("2026-01-01T00:50:00Z", "203.0.113.10:2", "GET /b HTTP/1.1").encode()
+        )
+        objects["logs/2026/01/01/not-a-log_20260101T0010Z.json"] = b"{}"
+        source_id, fake = self._setup(client, auth_headers, monkeypatch, objects)
+
+        resp = client.get("/api/v1/alb-logs/ips", params=self._params(source_id), headers=auth_headers)
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert data["summary"]["truncated"] is False
+        assert data["summary"]["scanned_objects"] == 2
+        assert data["summary"]["matched_requests"] == 2
+        assert [call[1] for call in fake.get_calls] == valid_keys
+        assert data["items"][0]["ip"] == "203.0.113.10"
+        assert data["items"][0]["requests"] == 2
 
     def test_plain_text_and_long_line_skipped(self, client, auth_headers, monkeypatch):
         valid = _line("2026-01-01T00:10:00Z", "203.0.113.10:1", "GET /ok HTTP/1.1")
