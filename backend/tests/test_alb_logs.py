@@ -18,6 +18,13 @@ def _ts(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
+@pytest.fixture(autouse=True)
+def _clear_alb_log_cache():
+    alb_log_service.clear_cache()
+    yield
+    alb_log_service.clear_cache()
+
+
 def _line(
     time_str: str,
     client: str,
@@ -688,6 +695,105 @@ class TestAlbLogQueryAndExport:
         assert [call[1] for call in fake.get_calls] == valid_keys
         assert data["items"][0]["ip"] == "203.0.113.10"
         assert data["items"][0]["requests"] == 2
+
+    def test_query_cache_reuses_scan_for_pagination_and_uris(self, client, auth_headers, monkeypatch):
+        lines = []
+        for index in range(3):
+            lines.append(_line(
+                f"2026-01-01T00:1{index}:00Z", f"203.0.113.10:{1000 + index}",
+                f"GET /uri-{index}?x=1 HTTP/1.1", sent_bytes=10 * (index + 1),
+            ))
+        lines.append(_line("2026-01-01T00:20:00Z", "198.51.100.7:1", "GET /other HTTP/1.1"))
+        objects = {
+            "logs/2026/01/01/a.log.gz": gzip.compress("\n".join(lines).encode()),
+        }
+        source_id, fake = self._setup(client, auth_headers, monkeypatch, objects)
+
+        first = client.get(
+            "/api/v1/alb-logs/ips",
+            params=self._params(source_id, page=1, page_size=1),
+            headers=auth_headers,
+        )
+        assert first.status_code == 200
+        assert first.json()["total"] == 2
+        list_calls = len(fake.list_calls)
+        get_calls = len(fake.get_calls)
+
+        second = client.get(
+            "/api/v1/alb-logs/ips",
+            params=self._params(source_id, page=2, page_size=1),
+            headers=auth_headers,
+        )
+        assert second.status_code == 200
+        assert len(fake.list_calls) == list_calls
+        assert len(fake.get_calls) == get_calls
+        assert {first.json()["items"][0]["ip"], second.json()["items"][0]["ip"]} == {
+            "203.0.113.10", "198.51.100.7",
+        }
+
+        uri_page1 = client.get(
+            "/api/v1/alb-logs/ip-uris",
+            params=self._params(source_id, ip="203.0.113.10", page=1, page_size=2),
+            headers=auth_headers,
+        )
+        assert uri_page1.status_code == 200
+        assert uri_page1.json()["total"] == 3
+        assert len(uri_page1.json()["items"]) == 2
+        assert uri_page1.json()["summary"]["matched_requests"] == 3
+        assert len(fake.list_calls) == list_calls
+        assert len(fake.get_calls) == get_calls
+
+        uri_page2 = client.get(
+            "/api/v1/alb-logs/ip-uris",
+            params=self._params(source_id, ip="203.0.113.10", page=2, page_size=2),
+            headers=auth_headers,
+        )
+        assert uri_page2.status_code == 200
+        assert len(uri_page2.json()["items"]) == 1
+        assert uri_page2.json()["items"][0]["uri"] == "/uri-0?x=1"
+        assert len(fake.list_calls) == list_calls
+        assert len(fake.get_calls) == get_calls
+
+        filtered = client.get(
+            "/api/v1/alb-logs/ips",
+            params=self._params(source_id, ip="198.51.100.7"),
+            headers=auth_headers,
+        )
+        assert filtered.status_code == 200
+        assert filtered.json()["total"] == 1
+        assert filtered.json()["summary"]["matched_requests"] == 1
+        assert len(fake.list_calls) == list_calls
+
+    def test_query_cache_expiry_and_source_invalidation(self, client, auth_headers, monkeypatch):
+        objects = {
+            "logs/2026/01/01/a.log": _line(
+                "2026-01-01T00:10:00Z", "203.0.113.10:1", "GET /a HTTP/1.1"
+            ).encode(),
+        }
+        source_id, fake = self._setup(client, auth_headers, monkeypatch, objects)
+
+        def list_calls() -> int:
+            return len(fake.list_calls)
+
+        assert client.get("/api/v1/alb-logs/ips", params=self._params(source_id), headers=auth_headers).status_code == 200
+        baseline = list_calls()
+        assert client.get("/api/v1/alb-logs/ips", params=self._params(source_id), headers=auth_headers).status_code == 200
+        assert list_calls() == baseline
+
+        monkeypatch.setattr(alb_log_service, "_CACHE_TTL_SECONDS", -1)
+        assert client.get("/api/v1/alb-logs/ips", params=self._params(source_id), headers=auth_headers).status_code == 200
+        expired_calls = list_calls()
+        assert expired_calls > baseline
+
+        monkeypatch.setattr(alb_log_service, "_CACHE_TTL_SECONDS", 300)
+        updated = client.put(
+            f"/api/v1/alb-logs/sources/{source_id}",
+            json={"name": "重命名日志源"},
+            headers=auth_headers,
+        )
+        assert updated.status_code == 200
+        assert client.get("/api/v1/alb-logs/ips", params=self._params(source_id), headers=auth_headers).status_code == 200
+        assert list_calls() > expired_calls
 
     def test_plain_text_and_long_line_skipped(self, client, auth_headers, monkeypatch):
         valid = _line("2026-01-01T00:10:00Z", "203.0.113.10:1", "GET /ok HTTP/1.1")

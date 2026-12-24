@@ -89,7 +89,14 @@
         </n-grid-item>
       </n-grid>
 
+      <n-empty
+        v-if="!summary && !loading && !sourcesLoading"
+        description="设置筛选条件后点击「查询」查看 ALB 访问日志"
+        style="margin: 40px 0"
+      />
+
       <n-data-table
+        v-if="summary || loading"
         remote
         :columns="ipColumns"
         :data="ips"
@@ -394,11 +401,15 @@ function handleReset() {
   const current = Date.now()
   range.value = [current - 24 * 3600 * 1000, current]
   ipFilter.value = ''
-  if (sourceId.value !== null) {
-    void handleQuery()
-  } else {
-    message.warning('请先配置并选择 ALB 日志源')
-  }
+  activeQuery.value = null
+  summary.value = null
+  ips.value = []
+  ipPagination.page = 1
+  ipPagination.itemCount = 0
+  showUris.value = false
+  uriItems.value = []
+  uriPagination.page = 1
+  uriPagination.itemCount = 0
 }
 
 function ipRowProps(row: AlbLogIpItem) {
@@ -775,9 +786,6 @@ onMounted(async () => {
     }
   }
   await Promise.all([loadSources(), loadAwsCredentials(), loadRegions()])
-  if (sourceId.value !== null) {
-    await handleQuery()
-  }
 })
 </script>
 

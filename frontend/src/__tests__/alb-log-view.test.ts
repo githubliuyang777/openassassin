@@ -232,6 +232,14 @@ describe('AlbLogView', () => {
     const wrapper = mountView()
     await flushPromises()
 
+    expect(mocks.fetchAlbLogIps).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('设置筛选条件后点击「查询」查看 ALB 访问日志')
+
+    const queryButton = wrapper.findAll('button').find((button) => button.text().trim() === '查询')
+    expect(queryButton).toBeDefined()
+    await queryButton!.trigger('click')
+    await flushPromises()
+
     expect(mocks.fetchAlbLogIps).toHaveBeenCalledTimes(1)
     const query = mocks.fetchAlbLogIps.mock.calls[0][0]
     expect(query.source_id).toBe(1)
@@ -260,12 +268,19 @@ describe('AlbLogView', () => {
       ip: '203.0.113.10',
     }))
     expect(mocks.message.success).toHaveBeenCalledWith('导出成功')
+
+    const resetButton = wrapper.findAll('button').find((button) => button.text().trim() === '重置')
+    expect(resetButton).toBeDefined()
+    await resetButton!.trigger('click')
+    await flushPromises()
+    expect(mocks.fetchAlbLogIps).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('设置筛选条件后点击「查询」查看 ALB 访问日志')
   })
 
   it('blocks invalid client-side IP filter without calling API', async () => {
     const wrapper = mountView()
     await flushPromises()
-    expect(mocks.fetchAlbLogIps).toHaveBeenCalledTimes(1)
+    expect(mocks.fetchAlbLogIps).not.toHaveBeenCalled()
 
     const ipInput = wrapper.find('input[placeholder="如 203.0.113.10 或 2001:db8::1"]')
     expect(ipInput.exists()).toBe(true)
@@ -275,7 +290,7 @@ describe('AlbLogView', () => {
     await queryButton!.trigger('click')
     await flushPromises()
 
-    expect(mocks.fetchAlbLogIps).toHaveBeenCalledTimes(1)
+    expect(mocks.fetchAlbLogIps).not.toHaveBeenCalled()
     expect(mocks.message.warning).toHaveBeenCalledWith(
       expect.stringContaining('IP 地址格式不正确'),
     )
@@ -287,6 +302,7 @@ describe('AlbLogView', () => {
     await flushPromises()
 
     expect(mocks.auth.fetchMe).toHaveBeenCalledTimes(1)
+    expect(mocks.fetchAlbLogIps).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('尚未配置 ALB 日志源')
     const configureButton = wrapper.findAll('button').find((button) => button.text().trim() === '配置日志源')
     expect(configureButton).toBeDefined()
