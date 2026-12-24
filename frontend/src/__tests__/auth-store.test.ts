@@ -71,6 +71,25 @@ describe('Auth Store', () => {
     expect(store.user).toBeNull()
   })
 
+  it('deduplicates concurrent fetchMe calls', async () => {
+    const store = useAuthStore()
+    store.token = 'jwt-token-123'
+    let resolveRequest: (value: any) => void = () => {}
+    ;(api.get as any).mockReturnValue(new Promise((resolve) => { resolveRequest = resolve }))
+
+    const first = store.fetchMe()
+    const second = store.fetchMe()
+    expect(api.get).toHaveBeenCalledTimes(1)
+
+    resolveRequest({ data: { id: 1, username: 'admin', role: 'admin', email: '' } })
+    await Promise.all([first, second])
+
+    expect(store.user).toEqual({ id: 1, username: 'admin', role: 'admin', email: '' })
+    ;(api.get as any).mockResolvedValue({ data: { id: 1, username: 'admin', role: 'admin', email: '' } })
+    await store.fetchMe()
+    expect(api.get).toHaveBeenCalledTimes(2)
+  })
+
   it('logout clears state even when logout API fails', async () => {
     const store = useAuthStore()
     store.token = 'some-token'

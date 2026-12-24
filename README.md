@@ -154,7 +154,7 @@ openassassin/
 │   │   ├── views/                  # 页面组件 (20 个)
 │   │   ├── layouts/                # MainLayout (侧边栏 + 顶栏)
 │   │   ├── utils/                  # 输入格式校验工具
-│   │   └── __tests__/              # vitest 测试 (62 用例)
+│   │   └── __tests__/              # vitest 测试 (64 用例)
 │   └── package.json
 ├── tests/
 │   └── smoke.sh                    # curl 冒烟测试

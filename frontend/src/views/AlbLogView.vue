@@ -767,6 +767,13 @@ async function handleTestSource(row: AlbLogSource) {
 }
 
 onMounted(async () => {
+  if (!auth.user) {
+    try {
+      await auth.fetchMe()
+    } catch (_e) {
+      /* 401 由 API 拦截器处理 */
+    }
+  }
   await Promise.all([loadSources(), loadAwsCredentials(), loadRegions()])
   if (sourceId.value !== null) {
     await handleQuery()

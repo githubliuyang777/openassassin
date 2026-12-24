@@ -281,6 +281,10 @@ async function loadAlerts() {
 }
 
 onMounted(() => {
+  if (auth.token && !auth.user) {
+    // 刷新页面后仅保留 token，需恢复当前用户角色供页面权限判断
+    void auth.fetchMe().catch(() => {})
+  }
   loadAlerts()
   pollTimer = setInterval(loadAlerts, 60000)
 })

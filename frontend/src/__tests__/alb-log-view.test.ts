@@ -15,6 +15,11 @@ const mocks = vi.hoisted(() => ({
   fetchAlbLogIpUris: vi.fn(),
   exportAlbLogCsv: vi.fn(),
   fetchCredentials: vi.fn(),
+  auth: {
+    token: 'token',
+    user: { role: 'admin' } as { role: string } | null,
+    fetchMe: vi.fn(),
+  },
 }))
 
 vi.mock('naive-ui', async () => {
@@ -104,7 +109,13 @@ vi.mock('naive-ui', async () => {
     NDivider: slotComponent('span'),
     NDrawer: slotComponent('div'),
     NDrawerContent: slotComponent('div'),
-    NEmpty: slotComponent('div'),
+    NEmpty: defineComponent({
+      name: 'NEmpty',
+      props: { description: { type: String, default: '' } },
+      setup(props, { slots }) {
+        return () => h('div', { class: 'empty' }, [props.description, slots.default?.(), slots.extra?.()])
+      },
+    }),
     NForm,
     NFormItem: slotComponent('div'),
     NGrid: slotComponent('div'),
@@ -137,9 +148,14 @@ vi.mock('@/api/credentials', () => ({
   fetchCredentials: mocks.fetchCredentials,
 }))
 
-vi.mock('@/stores/auth', () => ({
-  useAuthStore: () => ({ user: { role: 'admin' } }),
-}))
+vi.mock('@/stores/auth', async () => {
+  const { reactive } = await vi.importActual<typeof import('vue')>('vue')
+  const auth = reactive(mocks.auth)
+  mocks.auth.fetchMe.mockImplementation(async () => {
+    auth.user = { role: 'admin' }
+  })
+  return { useAuthStore: () => auth }
+})
 
 import AlbLogView from '@/views/AlbLogView.vue'
 
@@ -157,6 +173,8 @@ const summary = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.auth.token = 'token'
+  mocks.auth.user = { role: 'admin' }
   ;(URL as any).createObjectURL = vi.fn(() => 'blob:test')
   ;(URL as any).revokeObjectURL = vi.fn()
   ;(HTMLAnchorElement.prototype as any).click = vi.fn()
@@ -261,5 +279,19 @@ describe('AlbLogView', () => {
     expect(mocks.message.warning).toHaveBeenCalledWith(
       expect.stringContaining('IP 地址格式不正确'),
     )
+  })
+  it('restores admin user and shows configure entry when no sources exist', async () => {
+    mocks.auth.user = null
+    mocks.fetchAlbLogSources.mockResolvedValue({ data: [] })
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(mocks.auth.fetchMe).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('尚未配置 ALB 日志源')
+    const configureButton = wrapper.findAll('button').find((button) => button.text().trim() === '配置日志源')
+    expect(configureButton).toBeDefined()
+    await configureButton!.trigger('click')
+    await flushPromises()
+    expect(mocks.fetchAlbLogSources.mock.calls.length).toBeGreaterThanOrEqual(2)
   })
 })
