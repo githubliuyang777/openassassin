@@ -113,6 +113,7 @@ class AlbLogSummary(BaseModel):
 
 class AlbLogIpItem(BaseModel):
     ip: str
+    ip_location: str = ""
     requests: int
     distinct_uris: int
     status_2xx: int = 0

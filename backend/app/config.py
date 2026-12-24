@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     audit_ip_source: str = "forwarded"
     audit_log_retention_days: int = 180
     audit_ip_geolocation: bool = False
+    ip_geolocation_enabled: bool = True
+    ip_geolocation_api_url: str = "http://ip-api.com/batch?lang=zh-CN&fields=status,message,country,regionName,city,query"
+    ip_geolocation_timeout_seconds: float = 3.0
     tracing_enabled: bool = False
     tracing_ui_url: str = ""
     login_failed_limit: int = 5

@@ -47,6 +47,7 @@ export interface AlbLogSummary {
 
 export interface AlbLogIpItem {
   ip: string
+  ip_location: string
   requests: number
   distinct_uris: number
   status_2xx: number

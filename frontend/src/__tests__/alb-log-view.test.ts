@@ -195,7 +195,7 @@ beforeEach(() => {
       page: 1,
       page_size: 20,
       items: [{
-        ip: '203.0.113.10', requests: 4, distinct_uris: 2,
+        ip: '203.0.113.10', ip_location: '中国 广东省 深圳市', requests: 4, distinct_uris: 2,
         status_2xx: 3, status_3xx: 0, status_4xx: 1, status_5xx: 0, status_other: 0,
         bytes_sent: 1024, first_seen: '2026-01-01T00:10:00Z', last_seen: '2026-01-01T00:40:00Z',
       }],
@@ -246,6 +246,7 @@ describe('AlbLogView', () => {
     expect(query.page).toBe(1)
     expect(new Date(query.start).getTime()).toBeLessThan(new Date(query.end).getTime())
     expect(wrapper.text()).toContain('203.0.113.10')
+    expect(wrapper.text()).toContain('中国 广东省 深圳市')
     expect(wrapper.text()).toContain('扫描对象')
 
     const ipRow = wrapper.findAll('.row').find((row) => row.text().includes('203.0.113.10'))
